@@ -25,6 +25,8 @@ describe('scoped privacy evidence', () => {
     expect(view.text()).toContain('模拟上游 · 已验证')
     expect(view.text()).toContain('隔离整栈 · 已抽查')
     expect(view.text()).toContain('生产整栈 · 未检查')
+    expect(view.text()).toContain('RC7 历史验单')
+    expect(view.text()).toContain('双轮工具调用')
     expect(view.text()).toContain(stack.executable_sha256)
     expect(view.text()).toContain('版本 · 未核验')
     expect(view.text()).toContain('测试时间（UTC）')
@@ -35,6 +37,8 @@ describe('scoped privacy evidence', () => {
 it('requires full storage and client evidence for the isolated stack result', () => {
   expect(completeStackCheck(stack)).toBe(true)
   for (const invalid of [{}, { ...stack, storage: ['pg_dump'] }, { ...stack, markers_absent: false },
+    { ...stack, codex_goal: false }, { ...stack, claude_read: false }, { ...stack, policy_checked: false },
+    { ...stack, rollback: { ...stack.rollback, policy_db_failure_forwarded: 1 } },
     { ...stack, claude_sse: false }, { ...stack, executable_sha256: '' }, { ...stack, environment: 'production' }]) {
     expect(completeStackCheck(invalid)).toBe(false)
   }

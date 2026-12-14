@@ -29,9 +29,10 @@
         </article>
       </section>
       <section v-if="hasStack" aria-labelledby="stack-heading" class="mt-6 space-y-3 rounded-xl border border-slate-700 bg-slate-900 p-5 text-sm leading-relaxed text-slate-300">
-        <h2 id="stack-heading" class="text-lg font-semibold text-slate-100">内置网关 · 隔离整栈验单</h2>
+        <h2 id="stack-heading" class="text-lg font-semibold text-slate-100">内置网关 · RC7 历史验单</h2>
         <p>两位模拟用户的首批请求中，9 次脱敏转发，1 次拦截。另一次模拟上游故障触发重试，两次出站正文一致，只记了 1 条用量。</p>
-        <p>Codex 和 Claude Code 分别完成单轮流式回显。测试使用模拟上游和合成内容，未检查生产备份或外部监控。</p>
+        <p>Codex 和 Claude Code 完成了流式回显和双轮工具调用。Claude Code 读取临时文件后，模拟上游收到的邮箱已被替换。</p>
+        <p>测试中，策略表不可用时请求返回 503，模拟上游收到 0 次请求。测试使用合成内容，未检查生产备份或外部监控。</p>
         <details class="break-all text-xs text-slate-400">
           <summary class="cursor-pointer text-teal-200">查看被测程序与时间</summary>
           <p class="mt-2">{{ stack.tested_utc }} · {{ stack.migrations }} 项迁移</p>
