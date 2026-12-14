@@ -2,6 +2,14 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC6 工具兼容性 · 2026-12-15
+
+[客户端矩阵](../tools/privacy-proof/client-matrix.md) · [回退演练](../tools/privacy-proof/rc6-verified.json) · [分段测量](../tools/privacy-proof/rc6-stage.json)
+
+Codex 工具调用与输出条目的 id 经字符串检查后丢弃，保持 call_id。真实 Codex get_goal 和 Claude Code Read 双轮已验证。每个客户端单轮加双轮合计三条用量。RC6 回退 RC5 再切回时，策略异常阻断和词表隔离通过。RC5 未支持本轮 Codex 兼容修复。
+
+加载模型后切回标准模式，双用户间隔 120 ms，持续 120 秒，1938 次转发对应 1938 条用量，54 次阻断。4 KiB 和 128 KiB 的端到端 p95 分别为 34.120 和 56.111 ms。到模拟上游开始读请求体为止的 p95 分别为 33.487 和 52.997 ms，涵盖客户端、网关、数据库及本机网络。各阶段分位数不可相加。旧版 30 分钟的延迟波动未在此窗口重现，根因未确认。未证明目标机器性能。
+
 ## RC5 验收更新 · 2026-12-15
 
 [整栈记录](../tools/privacy-proof/rc5-verified.json) · [RC4 长测](../tools/privacy-proof/rc4-everysec.json)

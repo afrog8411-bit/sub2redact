@@ -104,6 +104,8 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
     start = time.monotonic()
     memory = [sample(app)]
     costs = {k: [] for k in (1,4,32,128)}
+    stages = {name: {k: [] for k in costs} for name in ('before_mock', 'mock', 'after_mock')}
+    echo.timings = {}
     denied = sent = rounds = 0
     def once(i):
         size = (1,4,32,128)[i % 4]
@@ -120,9 +122,14 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
             except Exception as diagnostic:
                 print('diagnostic',type(diagnostic).__name__,flush=True)
             raise
-        ms = (time.monotonic()-t)*1000
+        finish = time.monotonic()
+        ms = (finish-t)*1000
         if not block:
             check(result['choices'][0]['message']['content']=='Echo '+text,'wrong soak response')
+            arrival, ready = echo.timings.pop(size)
+            check(t <= arrival <= ready <= finish, 'inconsistent mock timings')
+            for name, value in [('before_mock', arrival-t), ('mock', ready-arrival), ('after_mock', finish-ready)]:
+                stages[name][size].append(value*1000)
         return block,size,ms
     print('soak started',seconds,memory[0],flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -154,5 +161,8 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
     check(rows==sent,'usage mismatch during soak')
     result=dict(seconds=round(duration,2),forwarded=sent,denied=denied,usage=rows,concurrency=2,interval=interval,
                 memory=memory+[sample(app)],p95_ms={str(k):round(sorted(v)[math.ceil(len(v)*.95)-1],3) for k,v in costs.items() if v})
+    result['stage_p95_ms'] = {
+        name: {str(k): round(sorted(v)[math.ceil(len(v)*.95)-1], 3) for k, v in group.items() if v}
+        for name, group in stages.items()}
     print('soak completed',result,flush=True)
     return result

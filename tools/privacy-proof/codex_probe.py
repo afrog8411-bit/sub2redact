@@ -2,7 +2,8 @@
 
 Only the pinned native CLI is accepted. No CLI logs, header values, prompts,
 identifiers or user config are copied to the report. The mock terminates the
-request with HTTP 400 before any model response or tool execution.
+request with HTTP 400 before any model response or tool execution. The separate
+stack harness uses a loopback gateway and a fixed get_goal tool fixture.
 """
 import argparse
 import json
@@ -47,7 +48,66 @@ class Mock(BaseHTTPRequestHandler):
         self.send_error(400)
 
 
-def probe(binary, gateway_port=None, gateway_key=None):
+class GoalFixture:
+    """Two Responses turns with only the client's read-only get_goal tool."""
+    def __init__(self):
+        self.marker = None
+        self.complete = False
+
+    def respond(self, handler, raw):
+        body = json.loads(raw)
+        items = body['input']
+        users = [x for x in items if x.get('role') == 'user']
+        tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(users))
+        if (not tokens or self.complete or
+                'probe@outlook.com' in json.dumps(body) + str(handler.headers)):
+            return handler.send_error(422)
+        first = self.marker is None
+        if first:
+            if not any(t.get('name') == 'get_goal' for t in body['tools']):
+                return handler.send_error(422)
+            self.marker = tokens[-1]
+        call_id = 'call_codex_fixture'
+        arguments = {}
+        if not first:
+            calls = [x for x in items if x.get('type') == 'function_call']
+            results = [x for x in items if x.get('type') == 'function_call_output']
+            if (len(calls) != 1 or len(results) != 1 or calls[0].get('name') != 'get_goal'
+                    or calls[0].get('call_id') != call_id or results[0].get('call_id') != call_id
+                    or json.loads(calls[0]['arguments']) != arguments
+                    or json.loads(results[0]['output']) != dict(goal=None, remainingTokens=None, completionBudgetReport=None)
+                    or 'id' in calls[0] or 'id' in results[0] or self.marker not in tokens):
+                return handler.send_error(422)
+
+        def emit(kind, **fields):
+            data = json.dumps(dict(type='response.' + kind, **fields))
+            handler.wfile.write(f'data: {data}\n\n'.encode())
+
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'text/event-stream')
+        handler.end_headers()
+        response = dict(id='resp_goal' if first else 'resp_done', object='response',
+                        status='in_progress', output=[])
+        emit('created', response=response)
+        if first:
+            item = dict(id='fc_fixture', type='function_call', name='get_goal',
+                        call_id=call_id, arguments='', status='in_progress')
+            emit('output_item.added', output_index=0, item=item)
+            item.update(arguments=json.dumps(arguments), status='completed')
+            emit('function_call_arguments.delta', item_id=item['id'], output_index=0, delta=item['arguments'])
+            emit('function_call_arguments.done', item_id=item['id'], output_index=0, arguments=item['arguments'])
+        else:
+            item = dict(id='msg_done', type='message', role='assistant', content=[])
+            emit('output_item.added', output_index=0, item=item)
+            emit('output_text.delta', item_id=item['id'], output_index=0, content_index=0, delta=self.marker)
+            item['content'] = [dict(type='output_text', text=self.marker, annotations=[])]
+            self.complete = True
+        emit('output_item.done', output_index=0, item=item)
+        response.update(output=[item], status='completed', usage=dict(input_tokens=12, output_tokens=3, total_tokens=15))
+        emit('completed', response=response)
+
+
+def probe(binary, gateway_port=None, gateway_key=None, goal=False):
     with tempfile.TemporaryDirectory() as temp, HTTPServer(('127.0.0.1', 0), Mock) as mock:
         mock.report = {}
         mock.blocked = 0
@@ -82,7 +142,12 @@ def probe(binary, gateway_port=None, gateway_key=None):
             config['model_providers.localprobe.base_url'] = f'http://127.0.0.1:{gateway_port}/v1'
         for key, val in config.items():
             args.extend(['-c', f'{key}={json.dumps(val)}'])
-        args.append('Reply OK to this synthetic fixture. No tools. Email: probe@outlook.com')
+        if goal:
+            # get_goal requires a session store. CODEX_HOME is an empty temporary
+            # directory that is deleted after this isolated invocation.
+            args.remove('--ephemeral')
+        args.append('Inspect the goal of this synthetic fixture. Email: probe@outlook.com' if goal else
+                    'Reply OK to this synthetic fixture. No tools. Email: probe@outlook.com')
         thread = threading.Thread(target=mock.serve_forever, daemon=True)
         thread.start()
         try:

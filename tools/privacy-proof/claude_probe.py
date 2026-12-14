@@ -20,15 +20,21 @@ REPLY = 'local-probe-ok'
 KEY = 'dummy-loopback-only'
 
 
-def events():
+def events(read_path=None):
     message = dict(type='message', id='msg_test', model=MODEL, role='assistant',
                    content=[], stop_reason=None, stop_sequence=None,
                    usage=dict(input_tokens=10, output_tokens=1))
     yield dict(type='message_start', message=message)
-    yield dict(type='content_block_start', index=0, content_block=dict(type='text', text=''))
-    yield dict(type='content_block_delta', index=0, delta=dict(type='text_delta', text=REPLY))
+    if read_path:
+        yield dict(type='content_block_start', index=0, content_block=dict(
+            type='tool_use', id='toolu_fixture', name='Read', input={}))
+        yield dict(type='content_block_delta', index=0, delta=dict(
+            type='input_json_delta', partial_json=json.dumps({'file_path':str(read_path)})))
+    else:
+        yield dict(type='content_block_start', index=0, content_block=dict(type='text', text=''))
+        yield dict(type='content_block_delta', index=0, delta=dict(type='text_delta', text=REPLY))
     yield dict(type='content_block_stop', index=0)
-    yield dict(type='message_delta', delta=dict(stop_reason='end_turn', stop_sequence=None),
+    yield dict(type='message_delta', delta=dict(stop_reason='tool_use' if read_path else 'end_turn', stop_sequence=None),
                usage=dict(output_tokens=4))
     yield dict(type='message_stop')
 
@@ -69,7 +75,7 @@ class Mock(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
 
 
-def run(root, server, gateway_port=None, gateway_key=None):
+def run(root, server, gateway_port=None, gateway_key=None, read=False):
     exe = shutil.which('claude.exe')
     if os.name != 'nt' or not exe:
         raise SystemExit('Requires Windows native claude.exe')
@@ -93,10 +99,15 @@ def run(root, server, gateway_port=None, gateway_key=None):
     version = re.match(rb'\d+\.\d+\.\d+', invoke('--version').stdout)
     if not version:
         raise SystemExit('Unknown CLI version')
+    tools = ['--tools', '']
+    if read:
+        server.read_path = root/'work'/'contact.txt'
+        server.read_path.write_text('fixture-data file-contact@outlook.com', encoding='utf8')
+        tools = ['--tools', 'Read', '--allowedTools', 'Read', '--max-turns', '2']
     result = invoke('--bare', '--no-session-persistence', '--strict-mcp-config',
-                    '--setting-sources', '', '--tools', '', '--model', MODEL, '-p', PROMPT)
+                    '--setting-sources', '', *tools, '--model', MODEL, '-p', PROMPT)
     if gateway_port:
-        return result.returncode == 0 and result.stdout.strip() == b'probe@outlook.com'
+        return result.returncode == 0 and result.stdout.strip() == (b'file-contact@outlook.com' if read else b'probe@outlook.com')
     ok = result.returncode == 0 and result.stdout.strip() == REPLY.encode()
     rejected = server.rejected.is_set()
     print(json.dumps(dict(version=version[0].decode(), requests=server.shapes,

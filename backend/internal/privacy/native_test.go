@@ -158,3 +158,19 @@ func TestPrivacyToolReplay(t *testing.T) {
 		})
 	}
 }
+func TestCodexToolHistoryItemIDs(t *testing.T) {
+	const body = `{"model":"demo","input":[{"id":"item@outlook.com","type":"function_call","call_id":"call_123","name":"update_plan","arguments":"{}"},{"id":"out@outlook.com","type":"function_call_output","call_id":"call_123","output":"plan@outlook.com"}]}`
+	x, err := nativeFixture(t, "responses", body)
+	require.NoError(t, err)
+	for i := range 2 {
+		item := gjson.GetBytes(x.Body, fmt.Sprintf("input.%d", i))
+		require.False(t, item.Get("id").Exists())
+		require.Equal(t, "call_123", item.Get("call_id").Str)
+	}
+	require.NotContains(t, string(x.Body), "outlook.com")
+	require.Equal(t, "plan@outlook.com", x.Restore(gjson.GetBytes(x.Body, "input.1.output").Str))
+	for _, id := range []string{"item@outlook.com", "out@outlook.com"} {
+		_, err = nativeFixture(t, "responses", strings.Replace(body, `"`+id+`"`, `{}`, 1))
+		require.ErrorIs(t, err, ErrUnsupported)
+	}
+}

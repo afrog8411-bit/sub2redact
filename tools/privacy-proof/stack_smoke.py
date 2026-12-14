@@ -45,6 +45,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        arrival = time.monotonic()
         raw = self.rfile.read(int(self.headers['Content-Length']))
         self.server.calls.append((self.path, raw, str(self.headers)))
         if getattr(self.server, 'fail_once', False):
@@ -55,6 +56,8 @@ class Echo(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'{"error":{"message":"temporary synthetic service failure"}}')
             return
         if self.path == '/v1/responses':
+            if hasattr(self.server, 'goal_fixture'):
+                return self.server.goal_fixture.respond(self, raw)
             tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['input']))
             if not tokens or b'probe@outlook.com' in raw:
                 return self.send_error(422)
@@ -81,8 +84,17 @@ class Echo(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type','text/event-stream')
             self.end_headers()
-            for event in claude_probe.events():
-                if event['type']=='content_block_delta':
+            path = getattr(self.server, 'read_path', None)
+            if path and b'tool_result' in raw:
+                blocks = json.loads(raw)['messages'][-1]['content']
+                results = [b for b in blocks if b.get('type') == 'tool_result' and
+                           b.get('tool_use_id') == 'toolu_fixture' and not b.get('is_error')]
+                check(len(results) == 1 and 'fixture-data' in json.dumps(results), 'missing Read output')
+                tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(results))
+                check(tokens and b'file-contact' not in raw, 'unmasked Read output')
+                self.server.read_path = path = None
+            for event in claude_probe.events(path):
+                if event['type']=='content_block_delta' and not path:
                     event['delta']['text']=tokens[-1]
                 self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
             return
@@ -102,6 +114,9 @@ class Echo(http.server.BaseHTTPRequestHandler):
             result['choices'][0].update(finish_reason='tool_calls',message=dict(role='assistant',content=None,
                 tool_calls=[dict(id='call_synthetic',type='function',function=fn)]))
         body = json.dumps(result).encode()
+        if hasattr(self.server, 'timings'):
+            # The two concurrent synthetic requests have distinct KiB sizes.
+            self.server.timings[len(text)//1024] = (arrival, time.monotonic())
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -443,6 +458,23 @@ def run(stack, tmp, binary):
         ok=claude_probe.run(tmp,echo,app_port,third)
         check(ok and len(echo.calls)==10, f'Claude loopback failed, upstream count={len(echo.calls)}')
         print('Claude Code: real gateway, SSE reply restored')
+        root = tmp/'read-probe'
+        root.mkdir()
+        before = len(echo.calls)
+        ok = claude_probe.run(root, echo, app_port, third, read=True)
+        check(ok and echo.read_path is None and len(echo.calls)==before+2,
+              f'Claude Read failed, upstream count={len(echo.calls)-before}')
+        for _, wire, headers in echo.calls[before:]:
+            check('file-contact' not in headers and 'probe@outlook.com' not in headers and
+                  third not in headers and 'file-contact' not in json.dumps(json.loads(wire)),
+                  'unexpected plaintext in Claude request')
+        for _ in range(25):
+            rows = sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='claude')")
+            if rows == '3':
+                break
+            time.sleep(.25)
+        check(rows == '3', 'unexpected Claude usage row count')
+        print('Claude Code: real Read result masked and restored, three calls billed')
     if exe:=os.getenv('PRIVACY_CODEX_EXE'):
         fourth='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('codex','openai');
@@ -453,6 +485,21 @@ def run(stack, tmp, binary):
         ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
         check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
         print('Codex: real gateway, SSE reply restored')
+        before = len(echo.calls)
+        echo.goal_fixture = codex_probe.GoalFixture()
+        ok = codex_probe.probe(Path(exe).resolve(strict=True), app_port, fourth, goal=True)
+        check(ok and echo.goal_fixture.complete and len(echo.calls)==before+2,
+              f'Codex goal probe failed, new upstream calls={len(echo.calls)-before}')
+        for _, wire, headers in echo.calls[before:]:
+            check('probe@outlook.com' not in headers and fourth not in headers and
+                  'probe@outlook.com' not in json.dumps(json.loads(wire)), 'Codex plaintext')
+        for _ in range(25):
+            rows = sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='codex')")
+            if rows == '3':
+                break
+            time.sleep(.25)
+        check(rows == '3', 'unexpected Codex usage row count')
+        print('Codex: get_goal round trip, three calls billed')
     panel, kid = verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
     verify_tool_replay(app_port,key,second,echo)
     retry_key = 'sk-' + secrets.token_hex(20)
@@ -516,7 +563,7 @@ def run(stack, tmp, binary):
     dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
                   capture_output=True,check=True,timeout=60).stdout
     check(logs and b'usage_logs' in dump, 'missing retention evidence')
-    for needle in [marker, 'probe@outlook.com', 'Sample12'*5]:
+    for needle in [marker, 'file-contact@outlook.com', 'probe@outlook.com', 'Sample12'*5]:
         redis.stdin.write((needle+'\n').encode())
         redis.stdin.flush()
         check(redis.stdout.readline().strip()==b'true','cache check failed')
@@ -536,7 +583,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
+                codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':
