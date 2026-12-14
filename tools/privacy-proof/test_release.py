@@ -16,7 +16,7 @@ class ReleaseCheck(unittest.TestCase):
         current.write_bytes(b'unit fixture')
         previous.write_bytes(b'other fixture')
         folder = Path(__file__).parent
-        self.full = json.loads((folder/'rc7-verified.json').read_bytes())
+        self.full = json.loads((folder/'rc7-prefix.json').read_bytes())
         self.long = json.loads((folder/'rc7-duration.json').read_bytes())
         self.full['executable_sha256'] = self.long['executable_sha256'] = digest(current)
         self.full['rollback']['previous_sha256'] = digest(previous)
@@ -28,6 +28,21 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_consistent(self):
         self.assertEqual(self.check(), digest(self.args[0]))
+
+    def test_missing_prefix(self):
+        del self.full['prefix']
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_shared_history_and_isolation(self):
+        for field, value in [('isolated', False), ('distinct_keys', 2), ('shared_bytes', 100),
+                             ('usage_delta', [1, 2, 1]), ('usage_delta', [2, True, 1])]:
+            with self.subTest(field=field, value=value):
+                original = self.full['prefix'][field]
+                self.full['prefix'][field] = value
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.full['prefix'][field] = original
 
     def test_old_image(self):
         self.full['rollback']['enhanced_version'] = 0

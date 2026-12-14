@@ -43,6 +43,13 @@ def verify(candidate, previous, functional, duration):
     require(full['rollback'] == dict(previous_sha256=prior, returns=2, usage_delta=6,
             enhanced_version=1, scoped_words=True, stale_write_status=409,
             policy_db_failure_status=503, policy_db_failure_forwarded=0), 'rollback')
+    prefix = full.get('prefix')
+    require(isinstance(prefix, dict) and prefix.get('isolated') is True
+            and prefix.get('distinct_keys') == 3 and prefix.get('usage_delta') == [2, 1, 1]
+            and all(type(n) is int for n in prefix['usage_delta'])
+            and type(prefix.get('history_bytes')) is int and type(prefix.get('shared_bytes')) is int
+            and 130000 <= prefix['history_bytes'] <= prefix['shared_bytes'] <= 2**21,
+            'long history or key isolation')
     soak = long['soak']
     require(1800 <= soak['seconds'] <= 3610 and soak['concurrency'] == 2
             and soak['interval'] == 1, 'duration or load')
