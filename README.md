@@ -1,29 +1,17 @@
-# 脱敏 Sub2 · sub2redact
+# 蛙宇 Sub2Redact
 
-由 frog 独立维护的 Sub2API 衍生项目：在可选的 Magpie 入口做文本脱敏，并用「隐私验单」说明哪些保护已经验证、哪些还没有。
+本分支基于 Sub2API v0.2.29，为所有 Key 默认开启 Magpie 文本规则。支持 Chat Completions、Responses 和 Messages 的已验证字段、流式响应、工具参数扫描与完整历史 WebSocket 请求。可选本地 AstrLink Guard 增强中文识别。
 
-**当前是源码预览，未完成生产部署验收。** 请在隔离环境试用，先不要接真实用户流量。
+**当前为隔离环境候选版。** 服务端会接触原文。规则会漏掉未配置的公司名、示例域名邮箱和部分个人信息。图片、附件、隐式历史及未适配的生成端点会被拒绝。原版 Sub2API 镜像不含这些改动。
 
-## 这版新增什么
-
-- **内置 Chat 脱敏试点**。仅在独立测试实例设置 `GATEWAY_CHAT_PRIVACY_PILOT=true`。该实例的所有 Key 都会执行文本检查，未支持的生成接口会被拒绝。详见[试点说明](tools/privacy-proof/chat-pilot.md)。
-
-- **可选脱敏入口**：Compose 在本机回环地址启动固定版本的 Magpie 独立服务，保留原 Sub2API 入口。只有确实经过 Magpie 且命中支持范围的内容才有脱敏保护。
-- **隐私验单**：前端 `/privacy-proof` 分开呈现模拟出站证据、数据留存检查和部署版本核对。随仓验单是隔离测试样本，不是线上证明。
-- **验证工具**：本地模拟上游验证脱敏、占位符还原、流式兼容和明确拦截时零转发；离线检查合成数据是否出现在规范化的留存样本里。
-
-## 试用与验证
-
-1. 按 [Sub2API 部署文档](deploy/DOCKER.md) 准备独立测试环境。用仓库源码构建来预览新增页面；仅拉取原版 Sub2API 镜像不会包含这个页面。
-2. 按 [Magpie 部署叠加与回滚说明](deploy/magpie-privacy/README.md) 启用可选入口。只用测试令牌和合成数据，不把入口或管理面直接暴露到公网。
-3. 按 [隐私验单工具说明](tools/privacy-proof/README.md) 复现验单；不需要真实用户内容。
-
-已验证：模拟 Chat Completions 上游的普通与流式响应，以及 Responses 和 Messages 入站桥接到模拟 Chat 上游的部分路径。尚未验证：真实 Sub2API 整栈、原生 Responses/Messages 上游、WebSocket、所有结构化工具字段、图片和附件、生产留存与 3 核 4 GB 容量。原有入口未覆盖。不要用这个预览版承诺零留存或服务端看不见原文。
+- [独立构建、部署与回滚](tools/privacy-proof/chat-pilot.md)
+- [开发进度、验收结果与风险](docs/DEVELOPMENT_PROGRESS.md)
+- 登录后在 `/privacy` 查看本人近七天统计。在 `/privacy-proof` 查看隔离验单和 [Magpie 官方下载](https://github.com/yetone/Magpie/releases/latest)。
 
 ## 上游和许可
 
-- 基于 [Wei-Shaw/Sub2API v0.2.29](https://github.com/Wei-Shaw/sub2api/tree/v0.2.29)。保留上游历史、署名和 [LGPL-3.0](LICENSE)；附 [GPLv3 正文](LICENSES/GPL-3.0.txt)。独立维护，不代表上游背书。下方保留上游 README 和使用提示；其中原版安装命令和镜像不是本分支发行物。
-- 脱敏引擎为 [yetone/Magpie 0.1.6462](https://github.com/yetone/magpie/releases/tag/v0.1.6462)，Compose 引用其独立官方镜像；Magpie 保留原作者版权和 [MIT 许可](https://github.com/yetone/magpie/blob/4b1d81bd85e183ebbebe097a52c92f1b849547af/LICENSE)。
+- 基于 [Wei-Shaw/Sub2API v0.2.29](https://github.com/Wei-Shaw/sub2api/tree/v0.2.29)。保留上游署名和 [LGPL-3.0](LICENSE)；附 [GPLv3 正文](LICENSES/GPL-3.0.txt)。独立维护，不代表上游背书。下方保留上游 README 和使用提示；其中原版安装命令和镜像不是本分支发行物。
+- 脱敏引擎为 [yetone/Magpie 0.1.6462](https://github.com/yetone/magpie/releases/tag/v0.1.6462)，内置规则和 CPU 推理代码保留第三方声明，另有可选官方镜像；Magpie 保留原作者版权和 [MIT 许可](https://github.com/yetone/magpie/blob/4b1d81bd85e183ebbebe097a52c92f1b849547af/LICENSE)。
 - 本次仅准备源码预览，不发布自建二进制或镜像。上游专用 CLA 与制品发布工作流仅作为参考保留，未在此仓自动启用。模型和订阅使用受各服务商条款约束。
 
 ---

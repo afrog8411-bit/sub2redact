@@ -1,0 +1,272 @@
+"""Windows: python tools/privacy-proof/stack_smoke.py [path/to/sub2redact-rc.exe]."""
+import contextlib
+import claude_probe
+import codex_probe
+from concurrent.futures import ThreadPoolExecutor
+import re
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND = ROOT / 'backend'
+HOST = '127.0.0.1'
+MODEL = 'gpt-4.1-mini'
+EMAIL = 'stack-smoke-91f234bd@outlook.com'
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def docker(*args, sql=None):
+    return sp.run(['docker.cmd', *args], input=sql, text=True, stdout=sp.PIPE,
+                  check=True, timeout=45).stdout.strip()
+
+
+class Echo(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers['Content-Length']))
+        self.server.calls.append((self.path, raw, str(self.headers)))
+        if getattr(self.server, 'fail_once', False):
+            self.server.fail_once = False
+            self.send_response(503)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"error":{"message":"temporary synthetic service failure"}}')
+            return
+        if self.path == '/v1/responses':
+            tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['input']))
+            if not tokens or b'probe@outlook.com' in raw:
+                return self.send_error(422)
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
+            item=dict(id='msg_test',type='message',role='assistant',content=[])
+            response=dict(id='resp_test',object='response',status='in_progress',output=[])
+            def emit(kind,**fields):
+                data=json.dumps(dict(type='response.'+kind,**fields))
+                self.wfile.write(f'data: {data}\n\n'.encode())
+            emit('created',response=response)
+            emit('output_item.added',output_index=0,item=item)
+            emit('output_text.delta',item_id=item['id'],output_index=0,content_index=0,delta=tokens[-1])
+            item['content']=[dict(type='output_text',text=tokens[-1],annotations=[])]
+            emit('output_item.done',output_index=0,item=item)
+            response.update(output=[item],status='completed',usage=dict(input_tokens=12,output_tokens=3,total_tokens=15))
+            emit('completed',response=response)
+            return
+        if self.path.partition('?')[0] == '/v1/messages':
+            tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['messages']))
+            if not tokens or b'probe@outlook.com' in raw:
+                return self.send_error(422)
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
+            for event in claude_probe.events():
+                if event['type']=='content_block_delta':
+                    event['delta']['text']=tokens[-1]
+                self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+            return
+        if self.path != '/v1/chat/completions':
+            return self.send_error(404)
+        text = json.loads(raw)['messages'][-1]['content']
+        result = dict(id='chatcmpl-smoke', object='chat.completion', model=MODEL,
+                      created=int(time.time()), choices=[dict(index=0, finish_reason='stop',
+                      message=dict(role='assistant', content=text))],
+                      usage=dict(prompt_tokens=17, completion_tokens=5, total_tokens=22))
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def request(port, path, key=None, text=EMAIL, expected=200):
+    with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=10)) as client:
+        if key:
+            body = dict(model=MODEL, messages=[dict(role='user', content='Echo ' + text)])
+            client.request('POST', path, json.dumps(body), {'Content-Type': 'application/json',
+                                                           'Authorization': 'Bearer ' + key})
+        else:
+            client.request('GET', path)
+        response = client.getresponse()
+        data = response.read()
+        check(response.status == expected, f'{path} HTTP {response.status}')
+        return json.loads(data)
+
+
+def run(stack, tmp, binary):
+    helper = tmp / 'mini.exe'
+    sp.run(['go', 'build', '-mod=readonly', '-o', helper, Path(__file__).with_name('stack_redis.go').resolve()],
+           cwd=BACKEND, env=dict(os.environ, GOPROXY='off'), check=True)
+    redis = stack.enter_context(sp.Popen([helper], cwd=tmp, stdin=sp.PIPE, stdout=sp.PIPE))
+    stack.callback(redis.stdin.close)
+    redis_port = int(redis.stdout.readline())
+    echo = stack.enter_context(http.server.ThreadingHTTPServer((HOST, 0), Echo))
+    echo.calls = []
+    threading.Thread(target=echo.serve_forever, daemon=True).start()
+    stack.callback(echo.shutdown)
+    upstream = f'http://{HOST}:{echo.server_port}'
+    password = secrets.token_hex(24)
+    cid = docker('run', '--pull=never', '-d', '--rm', '-p', '127.0.0.1::5432',
+                 '-e', 'POSTGRES_PASSWORD=' + password, 'pgvector/pgvector:pg16')
+    check(re.fullmatch(r"[a-f0-9]{64}", cid), "invalid test container id")
+    stack.callback(docker, 'rm', '-fv', cid)
+    host, port = docker('port', cid, '5432/tcp').split(':')
+    check(host == HOST, 'PostgreSQL is not loopback-only')
+
+    def sql(query):
+        return docker('exec', '-i', cid, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+                      '-U', 'postgres', sql=query + '\n')
+
+    for _ in range(40):
+        if 'accepting connections' in sp.run(['docker.cmd', 'exec', cid, 'pg_isready', '-h', HOST], capture_output=True, timeout=10, text=True).stdout:
+            break
+        time.sleep(.25)
+    else:
+        raise RuntimeError('PostgreSQL startup timeout')
+    with socket.socket() as s:
+        s.bind((HOST, 0))
+        app_port = s.getsockname()[1]
+    prices = BACKEND / 'resources/model-pricing/model_prices_and_context_window.json'
+    config = dict(server=dict(host=HOST, port=app_port),
+                  database=dict(host=host, port=int(port), user='postgres', dbname='postgres',
+                                password=password, sslmode='disable'),
+                  redis=dict(host=HOST, port=redis_port), jwt=dict(secret=secrets.token_hex(32)),
+                   update=dict(proxy_url=upstream),
+                  pricing=dict(remote_url=upstream+'/prices', hash_url=upstream+'/hash',
+                               fallback_file=prices.as_posix()))
+    (tmp / 'config.yaml').write_text(json.dumps(config), encoding='utf8')
+    env = dict(SystemRoot=os.environ['SystemRoot'], DATA_DIR=str(tmp), TEMP=str(tmp), TMP=str(tmp),
+               HTTP_PROXY=upstream, HTTPS_PROXY=upstream, NO_PROXY=HOST)
+    log = stack.enter_context((tmp / 'app.log').open('wb'))
+    app = stack.enter_context(sp.Popen([binary], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
+    stack.callback(app.terminate)
+    for _ in range(100):
+        check(app.poll() is None, 'server exited')
+        try:
+            check(request(app_port, '/health') == {'status': 'ok'}, 'bad health')
+            break
+        except OSError:
+            time.sleep(.2)
+    else:
+        raise RuntimeError('health timeout')
+    applied = set(sql('select filename from schema_migrations').splitlines())
+    expected = {f.name for f in (BACKEND / 'migrations').glob('*.sql')}
+    check(applied == expected, f'migration mismatch {applied ^ expected}')
+    print(f'health 200, migrations {len(applied)}')
+    key = 'sk-' + secrets.token_hex(20)
+    credentials = json.dumps(dict(api_key='synthetic', base_url=upstream))
+    sql(f"""BEGIN;
+    INSERT INTO users(email,password_hash,balance) VALUES ('user@example.invalid','disabled',10);
+    INSERT INTO groups(name,platform) VALUES ('smoke','openai');
+    INSERT INTO accounts(name,platform,type,credentials,extra) VALUES
+      ('echo','openai','apikey','{credentials}','{{"openai_responses_mode":"force_chat_completions"}}');
+    INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g
+      WHERE a.name='echo' AND g.name='smoke';
+    INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{key}','smoke',g.id FROM users u,groups g
+      WHERE u.email='user@example.invalid' AND g.name='smoke';
+    COMMIT;""")
+    reply = request(app_port, '/v1/chat/completions', key)
+    check(len(echo.calls) == 1, 'expected one upstream request')
+    _, raw, headers = echo.calls[0]
+    check(EMAIL not in json.dumps(json.loads(raw)) + headers and key not in headers, 'upstream leak')
+    check(reply['choices'][0]['message']['content'] == 'Echo ' + EMAIL, 'restore failed')
+    print('authenticated chat 200, upstream redacted, echo restored')
+    for _ in range(20):
+        usage = sql('select model,input_tokens,output_tokens from usage_logs')
+        if usage:
+            break
+        time.sleep(.25)
+    check(usage == MODEL + '|17|5', f'usage mismatch {usage}')
+    print('usage', usage)
+    second = 'sk-' + secrets.token_hex(20)
+    sql(f"""INSERT INTO users(email,password_hash,balance) VALUES ('second@example.invalid','disabled',10);
+    INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{second}','second',g.id FROM users u,groups g
+      WHERE u.email='second@example.invalid' AND g.name='smoke';""")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        def turn(i):
+            addr = f'stack-smoke-{i}@outlook.com'
+            result = request(app_port, '/v1/chat/completions', (key,second)[i%2],addr)
+            check(result['choices'][0]['message']['content']=='Echo '+addr,'wrong user reply')
+        list(pool.map(turn,range(8)))
+    request(app_port, '/v1/chat/completions', key, 'API_KEY=sk-'+('Sample12'*5),403)
+    check(len(echo.calls)==9, 'unexpected upstream count')
+    marker='stack-smoke-'
+    for _,wire,headers in echo.calls:
+        check(marker not in json.dumps(json.loads(wire))+headers, 'upstream marker')
+    for _ in range(25):
+        stats=sql('select sum(checked),sum(masked),sum(blocked),count(distinct user_id) from privacy_daily_stats')
+        if stats=='10|9|1|2': break
+        time.sleep(.25)
+    check(stats=='10|9|1|2',f'bad aggregate counts {stats}')
+    check(sql('select count(*),sum(input_tokens),sum(output_tokens),count(distinct user_id) from usage_logs')=='9|153|45|2','usage mismatch')
+    print('two users: 9 masked, 1 denied, 9 usage rows, 153 input, 45 output')
+    if os.getenv('PRIVACY_CLAUDE')=='1':
+        third='sk-'+secrets.token_hex(20)
+        sql(f"""INSERT INTO groups(name,platform) VALUES ('claude','anthropic');
+        INSERT INTO accounts(name,platform,type,credentials) VALUES ('claude','anthropic','apikey','{credentials}');
+        INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name='claude' AND g.name='claude';
+        INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{third}','claude',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='claude';""")
+        ok=claude_probe.run(tmp,echo,app_port,third)
+        check(ok and len(echo.calls)==10, f'Claude loopback failed, upstream count={len(echo.calls)}')
+        print('Claude Code: real gateway, SSE reply restored')
+    if exe:=os.getenv('PRIVACY_CODEX_EXE'):
+        fourth='sk-'+secrets.token_hex(20)
+        sql(f"""INSERT INTO groups(name,platform) VALUES ('codex','openai');
+        INSERT INTO accounts(name,platform,type,credentials,extra) VALUES ('codex','openai','apikey','{credentials}','{{"openai_responses_mode":"force_responses"}}');
+        INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name='codex' AND g.name='codex';
+        INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{fourth}','codex',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='codex';""")
+        before=len(echo.calls)
+        ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
+        check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
+        print('Codex: real gateway, SSE reply restored')
+    retry_key = 'sk-' + secrets.token_hex(20)
+    sql(f"""INSERT INTO groups(name,platform) VALUES ('retry','openai');
+    INSERT INTO accounts(name,platform,type,credentials,extra)
+      SELECT 'retry-'||i,'openai','apikey',jsonb_build_object('api_key','synthetic-'||i,'base_url','{upstream}'),
+        '{{"openai_responses_mode":"force_chat_completions"}}' FROM generate_series(1,2) i;
+    INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name LIKE 'retry-%' AND g.name='retry';
+    INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{retry_key}','retry',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='retry';""")
+    before = len(echo.calls)
+    echo.fail_once = True
+    reply = request(app_port, '/chat/completions', retry_key)
+    attempts = echo.calls[before:]
+    check(len(attempts)==2 and reply['choices'][0]['message']['content']=='Echo '+EMAIL, 'retry reply/count')
+    bodies=[json.loads(wire)['messages'][-1]['content'] for _,wire,_ in attempts]
+    check(bodies[0]==bodies[1] and marker not in bodies[0] and '[[SR:' in bodies[0], 'retry not masked')
+    for _ in range(25):
+        billed=sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='retry')")
+        if billed!='0': break
+        time.sleep(.25)
+    check(billed=='1','retry usage mismatch')
+    print('503 retry: both attempts masked and one usage row')
+    redis.stdin.write((marker+'\n').encode());redis.stdin.flush()
+    check(redis.stdout.readline().strip()==b'true','cache check failed')
+    log.flush()
+    check((tmp/'app.log').stat().st_size>0 and marker.encode() not in (tmp/'app.log').read_bytes(),'application log check failed')
+    dump=sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],capture_output=True,check=True,timeout=60).stdout
+    check(b'usage_logs' in dump and marker.encode() not in dump,'database check failed')
+    print('synthetic marker absent from application stdout/stderr, PostgreSQL data dump, miniredis DB0 snapshot')
+
+
+if __name__ == '__main__':
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT.parent / 'tmp/sub2redact-rc.exe'
+    with tempfile.TemporaryDirectory(prefix='sub2smoke-') as folder:
+        with contextlib.ExitStack() as stack:
+            run(stack, Path(folder), binary)
+    print('cleanup complete')

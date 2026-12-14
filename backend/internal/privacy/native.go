@@ -14,6 +14,9 @@ import (
 type nativeFields map[string]string
 
 var nativeShapes = map[string]nativeFields{
+	"namespace":         {"type": "=namespace", "name": "id", "description": "text", "tools": "[]function"},
+	"contextManagement": {"edits": "[]clearThinking"},
+	"clearThinking":     {"type": "=clear_thinking_20251015", "keep": "=all"},
 	"chat": {
 		"model": "id", "messages": "[]chatMessage", "tools": "[]chatTool", "tool_choice": "chatChoice", "parallel_tool_calls": "bool",
 		"stream": "bool", "stream_options": "streamOptions", "store": "false", "temperature": "number", "top_p": "number", "n": "number",
@@ -32,19 +35,19 @@ var nativeShapes = map[string]nativeFields{
 	"chatName":       {"name": "id"},
 	"streamOptions":  {"include_usage": "bool", "include_obfuscation": "bool"},
 	"outputConfig":   {"effort": "=low medium high xhigh max"},
-	"responses": {"model": "id", "input": "input", "instructions": "text", "tools": "[]function", "tool_choice": "choice", "stream": "bool", "store": "false", "parallel_tool_calls": "bool", "temperature": "number", "top_p": "number", "max_output_tokens": "number", "reasoning": "reasoning", "text": "settings", "service_tier": "=auto default priority flex", "truncation": "=auto disabled",
+	"responses": {"model": "id", "input": "input", "instructions": "text", "tools": "[]responseTool", "tool_choice": "choice", "stream": "bool", "store": "false", "parallel_tool_calls": "bool", "temperature": "number", "top_p": "number", "max_output_tokens": "number", "reasoning": "reasoning", "text": "settings", "service_tier": "=auto default priority flex", "truncation": "=auto disabled",
 		"include": "[]=reasoning.encrypted_content", "prompt_cache_key": "dropString", "client_metadata": "dropClient", "user": "dropString"},
-	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "cache_control": "cache"},
+	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"reasoning":            {"effort": "=none minimal low medium high xhigh", "summary": "=auto concise detailed"},
 	"settings":             {"verbosity": "=low medium high", "format": "format"},
 	"format":               {"type": "=text json_object"},
-	"thinking":             {"type": "=enabled disabled adaptive", "budget_tokens": "number"},
+	"thinking":             {"type": "=enabled disabled adaptive", "budget_tokens": "number", "display": "=omitted summarized"},
 	"cache":                {"type": "=ephemeral", "ttl": "=5m 1h"},
 	"function":             {"type": "=function", "name": "id", "description": "text", "parameters": "data", "strict": "bool"},
 	"tool":                 {"name": "id", "description": "text", "input_schema": "data", "strict": "bool", "cache_control": "cache"},
 	"toolChoice":           {"type": "=auto any tool none", "name": "id", "disable_parallel_tool_use": "bool"},
 	"functionChoice":       {"type": "=function", "name": "id"},
-	"responseMessage":      {"type": "=message", "role": "=user assistant developer system", "content": "openText", "phase": "=commentary final_answer"},
+	"responseMessage":      {"id": "dropString", "type": "=message", "role": "=user assistant developer system", "content": "openText", "phase": "=commentary final_answer"},
 	"function_call":        {"type": "=function_call", "call_id": "id", "name": "id", "arguments": "args", "status": "=completed"},
 	"function_call_output": {"type": "=function_call_output", "call_id": "id", "output": "openText", "status": "=completed"},
 	"message":              {"role": "=user assistant", "content": "content"},
@@ -55,6 +58,7 @@ var nativeShapes = map[string]nativeFields{
 }
 
 var nativeRequired = map[string][]string{
+	"namespace": {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
 	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
 	"chatTool": {"type", "function"}, "chatFunction": {"name"}, "chatCall": {"id", "type", "function"}, "chatInvocation": {"name", "arguments"},
 	"chatChoice": {"type", "function"}, "chatName": {"name"},
@@ -207,6 +211,12 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	}
 	typ := m["type"].Str
 	switch kind {
+	case "responseTool":
+		if typ == "namespace" {
+			kind = "namespace"
+		} else {
+			kind = "function"
+		}
 	case "chatMessage":
 		switch m["role"].Str {
 		case "tool":
@@ -315,10 +325,12 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 			block := value.(map[string]any)
 			if s, ok := block["text"].(string); ok {
 				if last != nil {
-					if last["type"] != block["type"] || last["cache_control"] != nil {
+					if last["type"] != block["type"] {
 						err = ErrUnsupported
 						return false
 					}
+					// Adjacent text is scanned jointly. Only the last cache boundary survives.
+					delete(last, "cache_control")
 					if cache := block["cache_control"]; cache != nil {
 						last["cache_control"] = cache
 					}
@@ -337,7 +349,7 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 	if err != nil || !flush() {
 		return nil, err
 	}
-	if len(out) == 0 && item != "value" && item != "tool" && item != "function" && item != "chatTool" && item != "=reasoning.encrypted_content" {
+	if len(out) == 0 && item != "value" && item != "tool" && item != "function" && item != "responseTool" && item != "chatTool" && item != "=reasoning.encrypted_content" {
 		return nil, ErrUnsupported
 	}
 	return out, nil

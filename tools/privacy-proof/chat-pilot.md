@@ -1,18 +1,33 @@
-# 内置 Chat 脱敏试点
+# Sub2Redact 独立部署与验收
 
-仅在隔离测试实例使用合成数据。该版本使用本仓源码构建，官方 Sub2API 镜像没有此开关。将 `GATEWAY_CHAT_PRIVACY_PILOT=true` 传给后端进程，或使用配置项 `gateway.chat_privacy_pilot`，重启后生效。默认关闭。主 Compose 文件已透传变量。与独立 Magpie 入口分开测试，防止双重替换。
+从本仓根目录使用 Compose 2.24.4 以上版本。单独准备受限的环境文件，设置独立的 POSTGRES_PASSWORD、JWT_SECRET 和管理员初始配置，避免沿用已有站点的数据库、卷、账号和令牌。核对容器名 sub2redact-gateway、sub2redact-postgres、sub2redact-redis 及回环端口 18080 未占用。基础 Compose 默认引用上游镜像，必须同时加载第二份配置。
 
-## 行为
+```sh
+docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml config --quiet
+docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml up -d --build
+curl -f http://127.0.0.1:18080/health
+```
 
-- 开启后所有访问该网关的 Key 使用相同策略。仅放行 POST `/v1/chat/completions` 和 `/chat/completions` 的受支持 JSON 文本。另允许 GET `/models`、`/v1/models`、`/v1/usage`、`/v1/sub2api/billing`。其他网关入口返回 422。试点不覆盖管理面、其他应用接口和外围代理。
-- 只接受 system、developer、user、assistant 的纯文本或 text 数组，同一消息的文本段合并后扫描。允许基础采样参数、流式及用量选项。工具、图片、未知字段及查询参数会被拒绝。正文上限 2 MiB。响应 JSON 或单行 SSE 缓冲上限 8 MiB，超过时可能中断回复。
-- 复用 Magpie 的规则扫描。邮箱、电话等允许类别在单次请求中用随机标记替换，其他命中拒绝并返回 403。只在成功响应的普通文本中还原。原文可能漏检，中文模型未启用。新请求使用新标记，可能降低前缀缓存命中。服务端仍能接触原文。
-- 本地测试覆盖模拟鉴权、分组预读、Ops 包装、回环 HTTP 模拟上游和响应分片。未验证生产渠道、真实计费、日志数据库留存及所有自定义头。不要将试点描述为全站已上线。停用前先停止试点流量，关闭开关后会恢复上游原有行为。
+服务端默认启用 `GATEWAY_CHAT_PRIVACY_PILOT=true`。所有用户使用同一保护策略。启动后先核对实际镜像、迁移 253 和服务健康。默认上限为请求 2 MiB，JSON 回复或 SSE 单行及等待补全的事件缓冲各 8 MiB。超限可能中断回复。识别到受限凭据返回 403，未知结构返回 422，计算资源不足返回 503。不要向生产渠道发送验收数据。
 
-## 复现
+## 可选中文增强
 
-从 backend 目录运行 `go test -tags unit ./internal/privacy/... ./internal/server/middleware ./internal/server/routes ./internal/config -count=1`。其中 TestPrivacyLoopbackProvider 使用两个模拟 Key，检查上游未收到两个测试邮箱，第二个请求不能还原第一个请求的标记，命中合成密钥时没有出站请求。
+从 [AstrLink 固定版本](https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/int8) 下载 tokenizer.json、model_int8.onnx、model_int8.onnx_data 到独立目录，遵守模型 Apache 2.0 许可。设置 ASTRLINK_DIR 为该目录的绝对路径，在以上命令的 config 或 up 前再加 `-f deploy/docker-compose.astrlink.yml`。程序读取三个文件并核对内置 SHA-256，校验失败停止启动。增强目前只适合短文本，每次请求最多 64 个不同扫描字段、共 8 KiB，最多两个并发推理。超限不回退到原文。长代码请求使用默认规则版本时须告知用户中文姓名和地址可能未命中。
 
-## 第三方代码
+## 协议边界
 
-`backend/internal/privacy/magpie/internal` 来自 [Magpie v0.1.6462](https://github.com/yetone/Magpie/tree/4b1d81bd85e183ebbebe097a52c92f1b849547af/internal)，包含 redact、lazyre 和 steady 三个包的非测试源码及词表，仅调整内部导入路径。MIT 许可与 THIRD_PARTY_NOTICES 保留在 magpie 目录。适配层只调用 Places，避免使用上游进程级的可逆映射。升级时重新比对来源并复跑测试。
+POST `/chat/completions`、`/v1/chat/completions`、`/v1/messages`、`/responses`、`/v1/responses`、`/backend-api/codex/responses` 支持限定文本结构。Messages 接受固定的 `?beta=true`。三个 Responses 路径支持 WebSocket 逐轮转成 POST，每轮重新鉴权，仅接收完整历史，当前轮完成前拒绝第二个创建请求。工具定义、函数参数与结果经过检查。回复只还原普通可见文本，工具参数、签名及 ID 保持原值。客户端如果依赖真实工具参数、图片、隐式历史或未支持的协议，需要独立验证。连续文本块合并时只保留末尾缓存边界。标记按进程、用户、Key 与协议隔离，进程重启后改变。实际供应商缓存费用未经验证。
+
+## 升级与回滚
+
+1. 升级前记录已验证镜像摘要、版本与配置，备份数据库和持久卷，在隔离库恢复并检验。迁移 253 新增按用户、协议、UTC 日期聚合的表，超过七日的数据按日清理。不要改动已执行迁移的内容。
+2. 在独立测试实例运行下方检查。核对上游收到的内容、阻断零转发、计费次数和错误路径。用独立凭据分批放量，每批观察错误率、首字延迟、内存和模型队列。新旧实例都须执行隐私策略。
+3. 发生原文外发、跨用户恢复或异常留存时暂停入口，保留不含正文的诊断数据。切回已验收的受保护镜像及对应配置，迁移 253 保留。若数据库版本不兼容，在独立实例恢复备份并核对新增用量。恢复前重跑合成验证。无合格版本时保持入口暂停，禁止通过关闭保护进行回滚。
+
+## 复测
+
+在 backend 目录运行 `go test -tags unit ./internal/privacy/... ./internal/privstats ./internal/server/routes ./internal/config ./internal/server/middleware ./internal/handler ./cmd/server -count=1`。可设置 `PRIVACY_EVAL=1`，可选指定 `ASTRLINK_TEST_DIR` 后执行 `go test ./internal/privacy -run 'TestPrivacy(Quality|Capacity)' -count=1 -v`。容量测试只计规则模式。
+
+从 frontend 目录运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，使用 pnpm 9。在 backend 目录执行 `go build -tags embed -o ../../tmp/sub2redact-rc.exe ./cmd/server`。Windows 下需要可用的 docker.cmd、本地 pgvector/pgvector:pg16 镜像和已缓存 Go 依赖。从仓库根目录执行 `python -B tools/privacy-proof/stack_smoke.py`。可选 `PRIVACY_CLAUDE=1` 及 `PRIVACY_CODEX_EXE` 指向原生 codex.exe。仅在隔离环境使用，脚本创建独立 PostgreSQL 和临时 miniredis，CLI 使用临时配置和本地拒绝代理。外网访问限制依赖客户端代理设置，未做操作系统级断网证明。
+
+内置规则及 CPU 推理源自 Magpie v0.1.6462，保留在 `backend/internal/privacy/magpie` 的 LICENSE 与 THIRD_PARTY_NOTICES。引擎仅使用 Places 扫描规则，映射只存在于当前请求。独立 Magpie 入口仍可用作测试对照，双重替换未验收。

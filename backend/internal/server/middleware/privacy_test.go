@@ -79,3 +79,22 @@ func TestPrivacyChatLimits(t *testing.T) {
 		require.Equal(t, tc.code, res.Code)
 	}
 }
+func TestPrivacyMessagesBeta(t *testing.T) {
+	router := gin.New()
+	router.POST("/v1/messages", PrivacyResponse(), PrivacyRequest(), func(c *gin.Context) {
+		b, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		require.NotContains(t, string(b), "outlook.com")
+		c.Status(204)
+	})
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{{"?beta=true", 204}, {"?beta=true&x=unexpected", 422}, {"?beta=true&beta=false", 422}} {
+		req := httptest.NewRequest("POST", "/v1/messages"+tc.query, strings.NewReader(`{"model":"fixture","max_tokens":20,"messages":[{"role":"user","content":"probe@outlook.com"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		require.Equal(t, tc.status, out.Code)
+	}
+}

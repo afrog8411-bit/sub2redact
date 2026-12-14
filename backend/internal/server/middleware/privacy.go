@@ -96,7 +96,8 @@ func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc {
 			return
 		}
 		req := c.Request
-		if c.ContentType() != "application/json" || req.URL.RawQuery != "" || len(req.Header.Values("Content-Encoding")) > 1 {
+		beta := protocol == "messages" && req.URL.RawQuery == "beta=true"
+		if c.ContentType() != "application/json" || (req.URL.RawQuery != "" && !beta) || len(req.Header.Values("Content-Encoding")) > 1 {
 			reject(422, "privacy_unsupported")
 			return
 		}
