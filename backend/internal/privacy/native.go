@@ -1,0 +1,404 @@
+package privacy
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tidwall/gjson"
+)
+
+// Native envelopes are closed schemas. Only tool arguments and JSON schemas
+// admit arbitrary keys. Those are still scanned, including keys and numbers.
+type nativeFields map[string]string
+
+var nativeShapes = map[string]nativeFields{
+	"chat": {
+		"model": "id", "messages": "[]chatMessage", "tools": "[]chatTool", "tool_choice": "chatChoice", "parallel_tool_calls": "bool",
+		"stream": "bool", "stream_options": "streamOptions", "store": "false", "temperature": "number", "top_p": "number", "n": "number",
+		"max_tokens": "number", "max_completion_tokens": "number", "frequency_penalty": "number", "presence_penalty": "number", "seed": "number",
+		"stop": "stop", "reasoning_effort": "=none minimal low medium high xhigh", "response_format": "format", "service_tier": "=auto default priority flex",
+		"user": "dropString", "prompt_cache_key": "dropString",
+	},
+	"chatMessage":    {"role": "=user assistant developer system", "name": "id", "content": "chatText"},
+	"chatAssistant":  {"role": "=assistant", "name": "id", "content": "chatText", "tool_calls": "[]chatCall"},
+	"chatResult":     {"role": "=tool", "tool_call_id": "id", "content": "chatText"},
+	"chatTool":       {"type": "=function", "function": "chatFunction"},
+	"chatFunction":   {"name": "id", "description": "text", "parameters": "data", "strict": "bool"},
+	"chatCall":       {"id": "id", "type": "=function", "function": "chatInvocation"},
+	"chatInvocation": {"name": "id", "arguments": "args"},
+	"chatChoice":     {"type": "=function", "function": "chatName"},
+	"chatName":       {"name": "id"},
+	"streamOptions":  {"include_usage": "bool", "include_obfuscation": "bool"},
+	"outputConfig":   {"effort": "=low medium high xhigh max"},
+	"responses": {"model": "id", "input": "input", "instructions": "text", "tools": "[]function", "tool_choice": "choice", "stream": "bool", "store": "false", "parallel_tool_calls": "bool", "temperature": "number", "top_p": "number", "max_output_tokens": "number", "reasoning": "reasoning", "text": "settings", "service_tier": "=auto default priority flex", "truncation": "=auto disabled",
+		"include": "[]=reasoning.encrypted_content", "prompt_cache_key": "dropString", "client_metadata": "dropClient", "user": "dropString"},
+	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "cache_control": "cache"},
+	"reasoning":            {"effort": "=none minimal low medium high xhigh", "summary": "=auto concise detailed"},
+	"settings":             {"verbosity": "=low medium high", "format": "format"},
+	"format":               {"type": "=text json_object"},
+	"thinking":             {"type": "=enabled disabled adaptive", "budget_tokens": "number"},
+	"cache":                {"type": "=ephemeral", "ttl": "=5m 1h"},
+	"function":             {"type": "=function", "name": "id", "description": "text", "parameters": "data", "strict": "bool"},
+	"tool":                 {"name": "id", "description": "text", "input_schema": "data", "strict": "bool", "cache_control": "cache"},
+	"toolChoice":           {"type": "=auto any tool none", "name": "id", "disable_parallel_tool_use": "bool"},
+	"functionChoice":       {"type": "=function", "name": "id"},
+	"responseMessage":      {"type": "=message", "role": "=user assistant developer system", "content": "openText", "phase": "=commentary final_answer"},
+	"function_call":        {"type": "=function_call", "call_id": "id", "name": "id", "arguments": "args", "status": "=completed"},
+	"function_call_output": {"type": "=function_call_output", "call_id": "id", "output": "openText", "status": "=completed"},
+	"message":              {"role": "=user assistant", "content": "content"},
+	"tool_use":             {"type": "=tool_use", "id": "id", "name": "id", "input": "data", "cache_control": "cache"},
+	"tool_result":          {"type": "=tool_result", "tool_use_id": "id", "content": "system", "is_error": "bool", "cache_control": "cache"},
+	"openBlock":            {"type": "=input_text output_text", "text": "text"},
+	"block":                {"type": "=text", "text": "text", "cache_control": "cache"},
+}
+
+var nativeRequired = map[string][]string{
+	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
+	"chatTool": {"type", "function"}, "chatFunction": {"name"}, "chatCall": {"id", "type", "function"}, "chatInvocation": {"name", "arguments"},
+	"chatChoice": {"type", "function"}, "chatName": {"name"},
+	"responses": {"model", "input"}, "messages": {"model", "messages", "max_tokens"},
+	"function": {"type", "name"}, "tool": {"name", "input_schema"}, "functionChoice": {"type", "name"},
+	"toolChoice": {"type"}, "format": {"type"}, "thinking": {"type"}, "cache": {"type"},
+	"responseMessage": {"role", "content"}, "message": {"role", "content"},
+	"function_call": {"call_id", "name", "arguments"}, "function_call_output": {"call_id", "output"},
+	"tool_use": {"id", "name", "input"}, "tool_result": {"tool_use_id", "content"},
+	"openBlock": {"type", "text"}, "block": {"type", "text"},
+}
+
+type nativeRequest struct {
+	*scanner
+	nodes int
+	fixed []string
+}
+
+type nativeArgs map[string]any
+
+func (p *scanner) native(protocol string, body []byte) error {
+	if (protocol != "chat" && protocol != "responses" && protocol != "messages") || len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
+		return ErrUnsupported
+	}
+	n := nativeRequest{scanner: p}
+	root, err := n.read(protocol, gjson.ParseBytes(body), 0)
+	if err != nil {
+		return err
+	}
+	replace := p.replacer()
+	// Identifiers, schema keys and numeric values must retain their exact
+	// semantics. Reject if a later text field identified one as sensitive.
+	for _, s := range n.fixed {
+		if replace.Replace(s) != s {
+			return ErrBlocked
+		}
+	}
+	result, err := maskNative(root, replace)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || len(encoded) > MaxChatBytes {
+		return ErrUnsupported
+	}
+	p.x.Body = encoded
+	return nil
+}
+
+func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error) {
+	n.nodes++
+	if depth > 32 || n.nodes > 16384 {
+		return nil, ErrUnsupported
+	}
+	if strings.HasPrefix(kind, "=") {
+		if !slices.Contains(strings.Fields(kind[1:]), v.Str) {
+			return nil, ErrUnsupported
+		}
+		return v.Str, nil
+	}
+	if item, ok := strings.CutPrefix(kind, "[]"); ok {
+		return n.array(item, v, depth)
+	}
+	switch kind {
+	case "id":
+		if !modelID.MatchString(v.Str) {
+			return nil, ErrUnsupported
+		}
+		n.fixed = append(n.fixed, v.Str)
+		return n.scan(v.Str)
+	case "number":
+		if v.Type != gjson.Number {
+			return nil, ErrUnsupported
+		}
+		n.fixed = append(n.fixed, v.Raw)
+		if _, err := n.scan(v.Raw); err != nil {
+			return nil, err
+		}
+		return json.Number(v.Raw), nil
+	case "bool", "false":
+		if v.Type != gjson.False && (kind == "false" || v.Type != gjson.True) {
+			return nil, ErrUnsupported
+		}
+		return v.Bool(), nil
+	case "chatText":
+		if v.Type == gjson.String {
+			return n.scan(v.Str)
+		}
+		text, err := n.content(v)
+		if err != nil {
+			return nil, err
+		}
+		return []any{map[string]any{"type": "text", "text": text}}, nil
+	case "stop":
+		if v.Type == gjson.String {
+			return n.scan(v.Str)
+		}
+		return n.array("text", v, depth)
+	case "choice", "chatChoice":
+		if v.IsObject() {
+			if kind == "choice" {
+				kind = "functionChoice"
+			}
+		} else {
+			return n.read("=auto none required", v, depth+1)
+		}
+	case "text", "input", "openText", "system", "content":
+		if v.Type == gjson.String {
+			return n.scan(v.Str)
+		}
+		switch kind {
+		case "input":
+			return n.array("item", v, depth)
+		case "openText":
+			return n.array("openBlock", v, depth)
+		case "system":
+			return n.array("block", v, depth)
+		case "content":
+			return n.array("part", v, depth)
+		}
+		return nil, ErrUnsupported
+	case "args":
+		if v.Type != gjson.String || !gjson.Valid(v.Str) {
+			return nil, ErrUnsupported
+		}
+		obj, err := n.read("data", gjson.Parse(v.Str), depth+1)
+		if err != nil {
+			return nil, err
+		}
+		return nativeArgs(obj.(map[string]any)), nil
+	case "value":
+		switch v.Type {
+		case gjson.String:
+			return n.scan(v.Str)
+		case gjson.Number:
+			return n.read("number", v, depth+1)
+		case gjson.True, gjson.False:
+			return v.Bool(), nil
+		case gjson.Null:
+			return nil, nil
+		}
+		if v.IsArray() {
+			return n.array("value", v, depth)
+		}
+		kind = "data"
+	}
+	m, err := object(v)
+	if err != nil {
+		return nil, err
+	}
+	typ := m["type"].Str
+	switch kind {
+	case "chatMessage":
+		switch m["role"].Str {
+		case "tool":
+			kind = "chatResult"
+		case "assistant":
+			if m["tool_calls"].Exists() {
+				kind = "chatAssistant"
+			}
+		}
+	case "item":
+		switch typ {
+		case "", "message":
+			kind = "responseMessage"
+		case "function_call", "function_call_output":
+			kind = typ
+		default:
+			return nil, ErrUnsupported
+		}
+	case "part":
+		switch typ {
+		case "text":
+			kind = "block"
+		case "tool_use", "tool_result":
+			kind = typ
+		default:
+			return nil, ErrUnsupported
+		}
+	}
+	for _, k := range nativeRequired[kind] {
+		if !m[k].Exists() {
+			return nil, ErrUnsupported
+		}
+	}
+	out := make(map[string]any, len(m))
+	for k, child := range m {
+		field := nativeShapes[kind][k]
+		if kind == "chatAssistant" && k == "content" && child.Type == gjson.Null {
+			out[k] = nil
+			continue
+		}
+		// These optional identifiers are never needed for inference. Validate
+		// their shape, then omit them from the outbound request entirely.
+		switch field {
+		case "dropString":
+			if child.Type != gjson.String {
+				return nil, ErrUnsupported
+			}
+			continue
+		case "dropClaude", "dropClient":
+			metadata, e := object(child)
+			if e != nil {
+				return nil, e
+			}
+			for key, v := range metadata {
+				if v.Type != gjson.String || (field == "dropClaude" && key != "user_id") {
+					return nil, ErrUnsupported
+				}
+			}
+			continue
+		}
+		if kind == "data" {
+			if _, err := n.scan(k); err != nil {
+				return nil, err
+			}
+			n.fixed = append(n.fixed, k)
+			field = "value"
+		}
+		if field == "" {
+			return nil, ErrUnsupported
+		}
+		value, err := n.read(field, child, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = value
+	}
+	if kind == "responses" {
+		out["store"] = false
+	}
+	return out, nil
+}
+
+func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, error) {
+	if !v.IsArray() {
+		return nil, ErrUnsupported
+	}
+	out := make([]any, 0)
+	var err error
+	var last map[string]any
+	var text strings.Builder
+	flush := func() bool {
+		if last != nil {
+			last["text"], err = n.scan(text.String())
+			last = nil
+			text.Reset()
+		}
+		return err == nil
+	}
+	v.ForEach(func(_, child gjson.Result) bool {
+		var value any
+		value, err = n.read(item, child, depth+1)
+		if err != nil {
+			return false
+		}
+		if item == "block" || item == "openBlock" || item == "part" {
+			block := value.(map[string]any)
+			if s, ok := block["text"].(string); ok {
+				if last != nil {
+					if last["type"] != block["type"] || last["cache_control"] != nil {
+						err = ErrUnsupported
+						return false
+					}
+					if cache := block["cache_control"]; cache != nil {
+						last["cache_control"] = cache
+					}
+					text.WriteString(s)
+					return true
+				}
+				last = block
+				text.WriteString(s)
+			} else if !flush() {
+				return false
+			}
+		}
+		out = append(out, value)
+		return true
+	})
+	if err != nil || !flush() {
+		return nil, err
+	}
+	if len(out) == 0 && item != "value" && item != "tool" && item != "function" && item != "chatTool" && item != "=reasoning.encrypted_content" {
+		return nil, ErrUnsupported
+	}
+	return out, nil
+}
+
+// Function arguments are JSON embedded in a string. Rewrite decoded fields
+// before encoding the inner document so escaping cannot hide a match.
+func maskNative(v any, r *strings.Replacer) (any, error) {
+	switch x := v.(type) {
+	case string:
+		return r.Replace(x), nil
+	case nativeArgs:
+		obj, err := maskNative(map[string]any(x), r)
+		if err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(obj)
+		if err != nil {
+			return nil, ErrUnsupported
+		}
+		return string(data), nil
+	case map[string]any:
+		for k, child := range x {
+			s, err := maskNative(child, r)
+			if err != nil {
+				return nil, err
+			}
+			x[k] = s
+		}
+	case []any:
+		for i, child := range x {
+			s, err := maskNative(child, r)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = s
+		}
+	}
+	return v, nil
+}
+
+func (p *scanner) replacer() *strings.Replacer {
+	if len(p.tokens) == 0 {
+		return strings.NewReplacer()
+	}
+	keys := make([]string, 0, len(p.tokens))
+	for k := range p.tokens {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if len(a) > len(b) {
+			return -1
+		}
+		if len(a) < len(b) {
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, k, p.tokens[k])
+	}
+	return strings.NewReplacer(pairs...)
+}

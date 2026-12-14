@@ -3,6 +3,7 @@ package privacy
 import (
 	"fmt"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,4 +118,86 @@ func TestPrivacyReplyBracketBeforeToken(t *testing.T) {
 		got += gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.content").String()
 	}
 	require.Equal(t, "[[SR:unknown "+replyValue, got)
+}
+
+func TestPrivacyNativeReplyJSON(t *testing.T) {
+	for _, tc := range []struct{ p, body string }{
+		{"responses", `{"error":null,"output_text":"VISIBLE","output":[{"type":"message","content":[{"type":"output_text","text":"VISIBLE","annotations":[{"text":"KEEP"}]}]},{"type":"function_call","arguments":"KEEP"},{"type":"reasoning","encrypted_content":"KEEP"}],"signature":"KEEP","id":9007199254740993}`},
+		{"messages", `{"content":[{"type":"text","text":"VISIBLE"},{"type":"tool_use","input":{"text":"KEEP"}},{"type":"thinking","thinking":"KEEP","signature":"KEEP"}]}`},
+		{"responses", `{"status":"failed","output_text":"KEEP"}`},
+		{"messages", `{"type":"error","content":[{"type":"text","text":"KEEP"}]}`},
+	} {
+		w, r := replyWriter("application/json")
+		w.x.Protocol = tc.p
+		template := strings.ReplaceAll(tc.body, "KEEP", replyTag)
+		_, err := w.WriteString(strings.ReplaceAll(template, "VISIBLE", replyTag))
+		require.NoError(t, err)
+		require.NoError(t, w.Finish())
+		require.Equal(t, strings.ReplaceAll(template, "VISIBLE", strings.Trim(strconv.Quote(replyValue), `"`)), r.Body.String())
+	}
+}
+func TestPrivacyNativeReplySSE(t *testing.T) {
+	for _, tc := range []struct{ protocol, delta, extra string }{
+		{"responses", `{"type":"response.output_text.delta","sequence_number":321,"output_index":2,"content_index":%d,"delta":%q}`, `{"type":"response.function_call_arguments.delta","delta":"KEEP"}`},
+		{"messages", `{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%q}}`, `{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"KEEP"}}`},
+	} {
+		for i := 1; i < len(replyTag); i++ {
+			w, r := replyWriter("text/event-stream")
+			w.x.Protocol = tc.protocol
+			var wire, want strings.Builder
+			for j, part := range []string{replyTag[:i], "other", replyTag[i:]} {
+				index := j % 2
+				fmt.Fprintf(&wire, "data: "+tc.delta+"\r\n\r\n", index, part)
+				fmt.Fprintf(&want, "data: "+tc.delta+"\r\n\r\n", index, []string{"", "other", replyValue}[j])
+			}
+			extra := "data: " + strings.ReplaceAll(tc.extra, "KEEP", replyTag) + "\n\n"
+			for _, b := range []byte(wire.String() + extra) {
+				_, err := w.Write([]byte{b})
+				require.NoError(t, err)
+			}
+			require.NoError(t, w.Finish())
+			require.Equal(t, want.String()+extra, r.Body.String())
+		}
+	}
+}
+func TestPrivacyResponsesSnapshots(t *testing.T) {
+	for _, tc := range []struct{ frame, path string }{
+		{`{"type":"response.output_text.done","text":"TAG"}`, "text"},
+		{`{"type":"response.content_part.done","part":{"type":"output_text","text":"TAG"}}`, "part.text"},
+		{`{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"TAG"}]}}`, "item.content.0.text"},
+		{`{"type":"response.completed","response":{"error":null,"output":[{"type":"message","content":[{"type":"output_text","text":"TAG"}]}]}}`, "response.output.0.content.0.text"},
+	} {
+		w, r := replyWriter("text/event-stream")
+		w.x.Protocol = "responses"
+		_, err := w.WriteString("data: " + strings.ReplaceAll(tc.frame, "TAG", replyTag) + "\n\n")
+		require.NoError(t, err)
+		require.NoError(t, w.Finish())
+		require.Equal(t, replyValue, gjson.Get(strings.TrimPrefix(r.Body.String(), "data: "), tc.path).Str)
+	}
+}
+
+func TestPrivacyNativePreservesDanglingBracketEvents(t *testing.T) {
+	for _, tc := range []struct{ protocol, wire string }{
+		{"responses", `event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":23,"delta":"items["}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","sequence_number":24,"text":"items["}
+
+`},
+		{"messages", `event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"items["}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+`},
+	} {
+		w, r := replyWriter("text/event-stream")
+		w.x.Protocol = tc.protocol
+		_, err := w.WriteString(tc.wire)
+		require.NoError(t, err)
+		require.NoError(t, w.Finish())
+		require.Equal(t, tc.wire, r.Body.String())
+	}
 }

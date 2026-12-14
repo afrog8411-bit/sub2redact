@@ -1080,6 +1080,11 @@ func (state *opsCaptureWriterState) shouldCapture() bool {
 // - Streaming errors after the response has started (SSE) may still need explicit logging.
 func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Protected gateway requests must not enter the response capture pool.
+		if isProtectedOpsRequest(c) {
+			c.Next()
+			return
+		}
 		originalWriter := c.Writer
 		w := acquireOpsCaptureWriter(originalWriter)
 		w.setContext(c)
@@ -1094,6 +1099,14 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 		c.Writer = w
 		c.Next()
 		w.finalizeCapture()
+
+		// PrivacyResponse/PrivacyRequest mark pilot traffic on the Gin context.
+		// The response capture above is only an in-memory transport wrapper. Once
+		// the protected marker is present, do not parse, classify, or enqueue any
+		// request or upstream response data in Ops.
+		if isProtectedOpsRequest(c) {
+			return
+		}
 
 		if _, rejected := middleware2.GetIngressRejectReason(c); rejected {
 			return
@@ -1292,8 +1305,12 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 	}
 }
 
+func isProtectedOpsRequest(c *gin.Context) bool {
+	return c != nil && c.GetBool("sub2redact.protected")
+}
+
 func logOpsRecoveredUpstream(c *gin.Context, ops *service.OpsService, finalStatus int) {
-	if c == nil || ops == nil || finalStatus >= 400 {
+	if c == nil || isProtectedOpsRequest(c) || ops == nil || finalStatus >= 400 {
 		return
 	}
 
@@ -1447,6 +1464,9 @@ func opsStreamErrorsAllRequestScoped(streamErrs []service.OpsStreamError) bool {
 }
 
 func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus int, streamErr service.OpsStreamError) {
+	if isProtectedOpsRequest(c) {
+		return
+	}
 	// 命中 skip_monitoring=true 透传规则的请求跳过落库，与其它分支一致。
 	if streamErr.SkipMonitoring || (streamErr.Turn == 0 && !streamErr.RequestScoped && shouldSkipFinalOpsFailure(c)) {
 		return

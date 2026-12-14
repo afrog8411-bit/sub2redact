@@ -35,3 +35,17 @@ func TestPrivacyRejectsOtherGatewayProtocols(t *testing.T) {
 		require.Contains(t, out.Body.String(), "privacy_unsupported")
 	}
 }
+func TestPrivacyNativeRoutes(t *testing.T) {
+	r := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "allowed"), true)
+	for _, path := range []string{"/v1/responses", "/responses", "/backend-api/codex/responses", "/v1/messages"} {
+		b := `{"model":"forbidden","input":"probe@outlook.com"}`
+		if path == "/v1/messages" {
+			b = `{"model":"forbidden","max_tokens":10,"messages":[{"role":"user","content":"probe@outlook.com"}]}`
+		}
+		req := httptest.NewRequest("POST", path, strings.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		r.ServeHTTP(out, req)
+		require.Equal(t, 404, out.Code, path)
+	}
+}

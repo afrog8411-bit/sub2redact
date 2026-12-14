@@ -235,6 +235,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/privacy',
+    name: 'PrivacyCenter',
+    component: () => import('@/views/user/PrivacyCenterView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Privacy Center',
+      titleKey: 'privacyCenter.title'
+    }
+  },
+  {
     path: '/usage',
     name: 'Usage',
     component: () => import('@/views/user/UsageView.vue'),

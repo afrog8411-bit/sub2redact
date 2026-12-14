@@ -10,6 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
+	"github.com/Wei-Shaw/sub2api/internal/privacy"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -30,7 +31,17 @@ func RegisterGatewayRoutes(
 	cfg *config.Config,
 ) {
 	r := engine.Group("")
+	var protect gin.HandlerFunc
 	if cfg.Gateway.ChatPrivacyPilot {
+		var detector func(string) ([]string, error)
+		if cfg.Gateway.PrivacyModelDir != "" {
+			var err error
+			detector, err = privacy.LoadModel(cfg.Gateway.PrivacyModelDir)
+			if err != nil {
+				panic(fmt.Errorf("privacy model unavailable: %w", err))
+			}
+		}
+		protect = middleware.PrivacyWithEngine(privacy.NewEngine(detector))
 		r.Use(middleware.PrivacyResponse())
 	}
 	bodyMemoryBudget := pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)
@@ -203,6 +214,12 @@ func RegisterGatewayRoutes(
 		}
 	}
 
+	wsHandler := h.OpenAIGateway.ResponsesWebSocket
+	if cfg.Gateway.ChatPrivacyPilot {
+		wsHandler = middleware.PrivacyWebSocket(gin.RecoveryWithWriter(nil), middleware.PrivacyResponse(), bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), protect, groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, func(c *gin.Context) {
+			dispatchOpenAICompatibleGateway(c, h.OpenAIGateway.Responses, h.Gateway.Responses)
+		})
+	}
 	// API网关（Claude API兼容）
 	gateway := r.Group("/v1")
 	gateway.Use(groupBodyLimit)
@@ -211,7 +228,7 @@ func RegisterGatewayRoutes(
 	gateway.Use(endpointNorm)
 	gateway.Use(gin.HandlerFunc(apiKeyAuth))
 	if cfg.Gateway.ChatPrivacyPilot {
-		gateway.Use(middleware.PrivacyRequest())
+		gateway.Use(protect)
 	}
 	gateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)
 	gateway.Use(groupModelAllowlist)
@@ -247,7 +264,7 @@ func RegisterGatewayRoutes(
 		}))
 		gateway.POST("/alpha/search", h.OpenAIGateway.AlphaSearch)
 		gateway.GET("/responses", func(c *gin.Context) {
-			h.OpenAIGateway.ResponsesWebSocket(c)
+			wsHandler(c)
 		})
 		// OpenAI Chat Completions API: auto-route based on group platform
 		gateway.POST("/chat/completions", func(c *gin.Context) {
@@ -381,8 +398,8 @@ func RegisterGatewayRoutes(
 	// 根路径别名共用中间件链：白名单准入在 apiKeyAuth 之后、compositeTarget
 	// 之前，避免逐条路由手工维护链导致漏挂。
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
-		if cfg.Gateway.ChatPrivacyPilot && path == "/chat/completions" {
-			r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), middleware.PrivacyRequest(), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
+		if cfg.Gateway.ChatPrivacyPilot && method == http.MethodPost {
+			r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), protect, groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
 			return
 		}
 		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
@@ -396,13 +413,17 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodPost, "/responses/*subpath", bodyLimit, guardResponsesSubpath(responsesHandler))
 	rootRoute(http.MethodPost, "/alpha/search", textBodyLimit, h.OpenAIGateway.AlphaSearch)
 	rootRoute(http.MethodGet, "/responses", bodyLimit, func(c *gin.Context) {
-		h.OpenAIGateway.ResponsesWebSocket(c)
+		wsHandler(c)
 	})
 	rootRoute(http.MethodGet, "/models", bodyLimit, modelsHandler)
 	rootRoute(http.MethodGet, "/models/:model", bodyLimit, h.Gateway.Models)
 	rootRoute(http.MethodPost, "/messages/count_tokens", bodyLimit, countTokensHandler)
 	codexDirect := r.Group("/backend-api/codex")
-	codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)
+	if cfg.Gateway.ChatPrivacyPilot {
+		codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), protect, groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)
+	} else {
+		codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)
+	}
 	{
 		codexDirect.POST("/realtime/calls", h.OpenAIGateway.Live)
 		codexDirect.GET("/:call_id", h.OpenAIGateway.LiveSideband)
@@ -410,7 +431,7 @@ func RegisterGatewayRoutes(
 		codexDirect.POST("/responses/*subpath", guardResponsesSubpath(responsesHandler))
 		codexDirect.POST("/alpha/search", h.OpenAIGateway.AlphaSearch)
 		codexDirect.GET("/responses", func(c *gin.Context) {
-			h.OpenAIGateway.ResponsesWebSocket(c)
+			wsHandler(c)
 		})
 		codexDirect.GET("/models", codexModelsHandler)
 	}

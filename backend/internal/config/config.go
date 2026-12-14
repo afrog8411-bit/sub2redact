@@ -1059,8 +1059,9 @@ const (
 
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
-	// ChatPrivacyPilot enables the restricted text-only Chat Completions pilot for all keys.
-	ChatPrivacyPilot bool `mapstructure:"chat_privacy_pilot"`
+	// ChatPrivacyPilot preserves the original config key for all protected protocols.
+	PrivacyModelDir  string `mapstructure:"privacy_model_dir"`
+	ChatPrivacyPilot bool   `mapstructure:"chat_privacy_pilot"`
 	// MinOutputTokens is the minimum max_output_tokens used when
 	// converting Chat Completions or Anthropic requests to Responses.
 	MinOutputTokens int `mapstructure:"min_output_tokens"`
@@ -2671,7 +2672,8 @@ func setDefaults() {
 	viper.SetDefault("gateway.request_body_memory_budget_bytes", defaultRequestBodyMemoryBudgetBytes)
 	viper.SetDefault("gateway.request_body_read_timeout_seconds", 120)
 	viper.SetDefault("gateway.downstream_write_timeout_seconds", 120)
-	viper.SetDefault("gateway.chat_privacy_pilot", false)
+	viper.SetDefault("gateway.chat_privacy_pilot", true)
+	viper.SetDefault("gateway.privacy_model_dir", "")
 	viper.SetDefault("gateway.text_max_body_size", int64(32*1024*1024))
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.models_list_read_max_bytes", DefaultModelsListReadMaxBytes)

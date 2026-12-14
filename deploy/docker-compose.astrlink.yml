@@ -1,0 +1,6 @@
+services:
+  sub2api:
+    environment:
+      GATEWAY_PRIVACY_MODEL_DIR: /models/astrlink
+    volumes:
+      - ${ASTRLINK_DIR:?Set ASTRLINK_DIR to the verified int8 directory}:/models/astrlink:ro

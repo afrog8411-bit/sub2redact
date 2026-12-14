@@ -340,6 +340,24 @@ export default {
   },
 
   // Usage
+  privacyCenter: {
+    title: '隐私中心',
+    period: '我的脱敏记录 · 近 7 天（UTC）',
+    checked: '已检查请求',
+    masked: '已脱敏请求',
+    blocked: '已拦截请求',
+    items: '脱敏项数',
+    avg_ms: '平均检测耗时',
+    daily: '日期',
+    protocols: '协议',
+    empty: '近 7 天没有检测记录。',
+    unavailable: '暂时无法获取脱敏记录，请稍后刷新。',
+    scope: '统计仅包含本账号有检测记录的请求，无法确认所有入口是否已启用脱敏。',
+    proof: '查看隐私验单',
+    local: '本地脱敏',
+    localHint: '在设备上启用 Magpie，并将客户端连接到它。未识别的内容仍会发送到本站。',
+    download: '下载 Magpie'
+  },
   usage: {
     title: '使用记录',
     description: '查看和分析您的 API 使用历史',

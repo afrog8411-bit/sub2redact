@@ -335,6 +335,24 @@ export default {
   },
 
   // Usage
+  privacyCenter: {
+    title: 'Privacy Center',
+    period: 'My redactions · Last 7 days (UTC)',
+    checked: 'Requests checked',
+    masked: 'Requests masked',
+    blocked: 'Requests blocked',
+    items: 'Items masked',
+    avg_ms: 'Avg. check time',
+    daily: 'Date',
+    protocols: 'Protocol',
+    empty: 'No checks recorded in the last 7 days.',
+    unavailable: 'Could not load redaction statistics. Try refreshing later.',
+    scope: 'These figures cover recorded checks for your account. They cannot confirm that every endpoint has redaction enabled.',
+    proof: 'View privacy proof',
+    local: 'Local redaction',
+    localHint: 'Enable redaction in Magpie on your device and connect your client to it. This site still receives any content Magpie misses.',
+    download: 'Download Magpie'
+  },
   usage: {
     title: 'Usage Records',
     description: 'View and analyze your API usage history',

@@ -8,7 +8,7 @@
       <section aria-labelledby="privacy-promise" class="mt-8 space-y-3 leading-relaxed text-slate-300">
         <h2 id="privacy-promise" class="text-xl font-semibold text-slate-100">站长的隐私承诺</h2>
         <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容，并在转发前自动处理。</p>
-        <p>我们计划为所有用户默认开启服务端脱敏。当前只有经过脱敏入口、且被规则识别的文本会被替换或拦截。原入口、图片和附件尚未通过验证。</p>
+        <p>我们计划为所有用户默认开启 Chat、Responses 和 Messages 的服务端文本脱敏。本站线上启用状态未知。只有经过脱敏流程、且被规则识别的文本才会被替换或拦截。图片和附件尚未通过验证。</p>
       </section>
       <section aria-labelledby="local-privacy" class="mt-6 rounded-2xl border border-teal-300/25 bg-teal-300/5 p-5">
         <h2 id="local-privacy" class="text-xl font-semibold">想在发送前先脱敏？</h2>

@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"errors"
+	"github.com/Wei-Shaw/sub2api/internal/privstats"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
@@ -18,22 +20,33 @@ type chatState struct {
 	exchange *privacy.Exchange
 }
 
-func isChatRequest(c *gin.Context) bool {
-	path := c.FullPath()
-	return c.Request.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/chat/completions")
+func privacyProtocol(c *gin.Context) string {
+	if c.Request.Method != http.MethodPost {
+		return ""
+	}
+	switch c.FullPath() {
+	case "/v1/chat/completions", "/chat/completions":
+		return "chat"
+	case "/v1/responses", "/responses", "/backend-api/codex/responses":
+		return "responses"
+	case "/v1/messages":
+		return "messages"
+	}
+	return ""
 }
 
 // PrivacyResponse wraps Ops, so the capture layer only sees masked text.
 func PrivacyResponse() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !isChatRequest(c) {
+		c.Set("sub2redact.protected", true)
+		if privacyProtocol(c) == "" {
 			if c.Request.Method == http.MethodGet {
 				switch c.FullPath() {
-				case "/models", "/v1/models", "/v1/usage", "/v1/sub2api/billing":
+				case "/v1/responses", "/responses", "/backend-api/codex/responses", "/backend-api/codex/models", "/models", "/v1/models", "/v1/usage", "/v1/sub2api/billing":
 					return
 				}
 			}
-			c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{"error": gin.H{"type": "privacy_unsupported", "message": "This privacy pilot only supports text Chat Completions"}})
+			c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{"error": gin.H{"type": "privacy_unsupported", "message": "This privacy pilot only supports approved text protocols"}})
 			return
 		}
 		dst := c.Writer
@@ -58,11 +71,21 @@ func PrivacyResponse() gin.HandlerFunc {
 }
 
 // PrivacyRequest runs after authentication and before any model routing read.
-func PrivacyRequest() gin.HandlerFunc {
+func PrivacyRequest() gin.HandlerFunc { return PrivacyWithEngine(privacy.NewEngine(nil)) }
+func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !isChatRequest(c) {
+		protocol := privacyProtocol(c)
+		if protocol == "" {
 			return
 		}
+		started := time.Now()
+		var userID, keyID int64
+		if key, ok := GetAPIKeyFromContext(c); ok && key != nil {
+			userID = key.UserID
+			keyID = key.ID
+		}
+		action, count := "blocked", 0
+		defer func() { privstats.Record(userID, protocol, action, count, time.Since(started)) }()
 		reject := func(status int, code string) {
 			c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"type": code, "message": code}})
 		}
@@ -95,7 +118,11 @@ func PrivacyRequest() gin.HandlerFunc {
 		if RejectRequestBodyMemoryOverload(c, httputil.ReserveRequestBodyMemory(req.Context(), privacy.MaxChatBytes)) {
 			return
 		}
-		x, err := privacy.PrepareChat(raw)
+		x, err := engine.Prepare(protocol, raw, userID, keyID)
+		if errors.Is(err, privacy.ErrUnavailable) {
+			reject(503, "privacy_unavailable")
+			return
+		}
 		if errors.Is(err, privacy.ErrBlocked) {
 			reject(403, "privacy_blocked")
 			return
@@ -103,6 +130,11 @@ func PrivacyRequest() gin.HandlerFunc {
 		if err != nil {
 			reject(422, "privacy_unsupported")
 			return
+		}
+		count = x.Count()
+		action = "checked"
+		if count > 0 {
+			action = "masked"
 		}
 		state.exchange = x
 		state.writer.Bind(x)
