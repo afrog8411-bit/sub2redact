@@ -537,6 +537,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if requireCompact && openAICompactSupportTier(account) == 0 {
 		return "compact_unsupported"
 	}
+	if !openAIImageAccountAllowed(ctx, account.ID) {
+		return "image_account_mismatch"
+	}
 	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
 		return reason
 	}

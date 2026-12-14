@@ -309,12 +309,16 @@ func (s *OpenAIGatewayService) OpenAIImageSizeTierUnsupported(
 		queryGroupID = nil
 		includeGrouped = true
 	}
+	ctx = WithOpenAIImageGenerationIntent(ctx)
 	accounts, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, queryGroupID, []string{PlatformOpenAI}, includeGrouped)
 	if err != nil {
 		return "", false
 	}
 	hasModelSupport := false
 	for i := range accounts {
+		if !openAIImageAccountAllowed(ctx, accounts[i].ID) {
+			continue
+		}
 		if requestedModel != "" && !accounts[i].IsModelSupported(requestedModel) {
 			continue
 		}

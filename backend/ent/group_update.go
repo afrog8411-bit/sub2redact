@@ -908,6 +908,24 @@ func (_u *GroupUpdate) ClearFallbackGroupIDOnInvalidRequest() *GroupUpdate {
 	return _u
 }
 
+// SetImageAccountIds sets the "image_account_ids" field.
+func (_u *GroupUpdate) SetImageAccountIds(v []int64) *GroupUpdate {
+	_u.mutation.SetImageAccountIds(v)
+	return _u
+}
+
+// AppendImageAccountIds appends value to the "image_account_ids" field.
+func (_u *GroupUpdate) AppendImageAccountIds(v []int64) *GroupUpdate {
+	_u.mutation.AppendImageAccountIds(v)
+	return _u
+}
+
+// ClearImageAccountIds clears the value of the "image_account_ids" field.
+func (_u *GroupUpdate) ClearImageAccountIds() *GroupUpdate {
+	_u.mutation.ClearImageAccountIds()
+	return _u
+}
+
 // SetModelRouting sets the "model_routing" field.
 func (_u *GroupUpdate) SetModelRouting(v map[string][]int64) *GroupUpdate {
 	_u.mutation.SetModelRouting(v)
@@ -1865,6 +1883,17 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.FallbackGroupIDOnInvalidRequestCleared() {
 		_spec.ClearField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ImageAccountIds(); ok {
+		_spec.SetField(group.FieldImageAccountIds, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedImageAccountIds(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldImageAccountIds, value)
+		})
+	}
+	if _u.mutation.ImageAccountIdsCleared() {
+		_spec.ClearField(group.FieldImageAccountIds, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.ModelRouting(); ok {
 		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)
@@ -3145,6 +3174,24 @@ func (_u *GroupUpdateOne) ClearFallbackGroupIDOnInvalidRequest() *GroupUpdateOne
 	return _u
 }
 
+// SetImageAccountIds sets the "image_account_ids" field.
+func (_u *GroupUpdateOne) SetImageAccountIds(v []int64) *GroupUpdateOne {
+	_u.mutation.SetImageAccountIds(v)
+	return _u
+}
+
+// AppendImageAccountIds appends value to the "image_account_ids" field.
+func (_u *GroupUpdateOne) AppendImageAccountIds(v []int64) *GroupUpdateOne {
+	_u.mutation.AppendImageAccountIds(v)
+	return _u
+}
+
+// ClearImageAccountIds clears the value of the "image_account_ids" field.
+func (_u *GroupUpdateOne) ClearImageAccountIds() *GroupUpdateOne {
+	_u.mutation.ClearImageAccountIds()
+	return _u
+}
+
 // SetModelRouting sets the "model_routing" field.
 func (_u *GroupUpdateOne) SetModelRouting(v map[string][]int64) *GroupUpdateOne {
 	_u.mutation.SetModelRouting(v)
@@ -4132,6 +4179,17 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if _u.mutation.FallbackGroupIDOnInvalidRequestCleared() {
 		_spec.ClearField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.ImageAccountIds(); ok {
+		_spec.SetField(group.FieldImageAccountIds, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedImageAccountIds(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldImageAccountIds, value)
+		})
+	}
+	if _u.mutation.ImageAccountIdsCleared() {
+		_spec.ClearField(group.FieldImageAccountIds, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.ModelRouting(); ok {
 		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)

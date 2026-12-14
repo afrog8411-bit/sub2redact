@@ -2497,3 +2497,35 @@ func TestAdminService_UpdateGroup_ForceOpenAIUltrafast(t *testing.T) {
 		require.True(t, repo.updated.ForceOpenAIUltrafast)
 	})
 }
+
+type imageGroupAccountRepo struct{ AccountRepository }
+
+func (imageGroupAccountRepo) GetByIDs(context.Context, []int64) ([]*Account, error) {
+	return []*Account{
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, GroupIDs: []int64{1}},
+		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, GroupIDs: []int64{1}},
+		{ID: 5, Platform: PlatformOpenAI, Type: AccountTypeOAuth, GroupIDs: []int64{2}},
+		{ID: 6, Platform: PlatformAnthropic, Type: AccountTypeOAuth, GroupIDs: []int64{1}},
+	}, nil
+}
+
+func TestGroupDedicatedImagesAdmin(t *testing.T) {
+	ctx := context.Background()
+	repo := &groupRepoStubForAdmin{getByID: &Group{ID: 1, Name: "openai", Platform: PlatformOpenAI, Status: StatusActive}}
+	svc := &adminServiceImpl{groupRepo: repo, accountRepo: imageGroupAccountRepo{}}
+	for _, ids := range [][]int64{{1, 5}, {1, 1}, {0}, {6}, {99}} {
+		_, err := svc.UpdateGroup(ctx, 1, &UpdateGroupInput{ImageAccountIDs: ids})
+		require.Error(t, err)
+		require.Nil(t, repo.updated)
+	}
+	for _, ids := range [][]int64{{2}, nil, {}} {
+		_, err := svc.UpdateGroup(ctx, 1, &UpdateGroupInput{ImageAccountIDs: ids})
+		require.NoError(t, err)
+		if ids != nil && len(ids) == 0 {
+			require.Empty(t, repo.updated.ImageAccountIDs)
+		} else {
+			require.Equal(t, []int64{2}, repo.updated.ImageAccountIDs)
+		}
+		repo.getByID = repo.updated
+	}
+}
