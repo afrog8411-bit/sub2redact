@@ -121,7 +121,12 @@ def request(port, path, key=None, text=EMAIL, expected=200, payload=None):
         data = response.read()
         if response.status != expected:
             try:
-                code=json.loads(data).get('error',{}).get('type','unknown')
+                error=json.loads(data).get('error',{})
+                code=error.get('type','unknown')
+                for reason in ['no available', 'no eligible', 'overloaded', 'billing', 'concurrency', 'rate limit', 'upstream', 'no healthy', 'unavailable', 'no account', 'capacity']:
+                    if reason in str(error.get('message','')).lower():
+                        print('gateway error category',reason,flush=True)
+                        break
             except (ValueError,AttributeError):
                 code='unparsed'
             if not isinstance(code,str) or not re.fullmatch('[a-z_]{1,45}',code):
@@ -155,12 +160,14 @@ def verify_panel(port, sql):
     sql(f"""CREATE EXTENSION IF NOT EXISTS pgcrypto;
         UPDATE users SET password_hash=crypt('{password}',gen_salt('bf',10))
         WHERE email IN ('user@example.invalid','second@example.invalid');""")
+    tokens=[]
     for user, counts in [('user',(6,5,1)),('second',(4,4,0))]:
         with contextlib.closing(http.client.HTTPConnection(HOST,port,timeout=10)) as client:
             client.request('POST','/api/v1/auth/login',json.dumps(dict(email=user+'@example.invalid',password=password)),{'Content-Type':'application/json'})
             response = client.getresponse()
             check(response.status==200, f'login failed {response.status}')
             token=json.loads(response.read())['data']['access_token']
+            tokens.append(token)
             client.request('GET','/api/v1/privacy/summary',headers={'Authorization':'Bearer '+token})
             response=client.getresponse()
             check(response.status==200 and 'no-store' in response.getheader('Cache-Control',''),'summary unavailable')
@@ -169,13 +176,67 @@ def verify_panel(port, sql):
             check(len(stats['daily'])==7 and stats['protocols'][0]['protocol']=='chat','summary shape')
     request(port,'/api/v1/privacy/summary',expected=401)
     print('signed-in privacy summaries isolated, unauthenticated request rejected')
+    return tokens
+
+
+def verify_policies(port, tokens, keys, echo, enabled):
+    def panel(user, key_id=None, mode='standard', version=0, expected=200):
+        url='/api/v1/privacy/policies'
+        headers={'Authorization':'Bearer '+tokens[user],'Content-Type':'application/json'}
+        with contextlib.closing(http.client.HTTPConnection(HOST,port,timeout=10)) as client:
+            if key_id is None:
+                client.request('GET',url,headers=headers)
+            else:
+                client.request('PUT',url+'/'+str(key_id),json.dumps(dict(mode=mode,version=version)),headers)
+            r=client.getresponse()
+            raw=r.read()
+            check(r.status==expected,f'policy API returned {r.status}, expected {expected}')
+            check(all(k.encode() not in raw for k in keys),'policy contained key')
+            return json.loads(raw).get('data')
+    data=panel(0)
+    check(data['enhanced_available']==enabled,'wrong model state')
+    expected_names = {'smoke'}
+    if os.getenv('PRIVACY_CLAUDE') == '1':
+        expected_names.add('claude')
+    if os.getenv('PRIVACY_CODEX_EXE'):
+        expected_names.add('codex')
+    entries = data['keys']
+    check(len(entries) == len(expected_names) and {k['name'] for k in entries} == expected_names, 'key list isolation')
+    check(all(k['mode']=='standard' and k['version']==0 for k in entries),'initial policy')
+    kid = next(k['id'] for k in entries if k['name']=='smoke')
+    panel(1,kid,expected=404)
+    panel(0,kid,'off',expected=400)
+    if not enabled:
+        panel(0,kid,'enhanced',expected=503)
+    else:
+        check(panel(0,kid,'enhanced')['version']==1,'first update')
+        panel(0,kid,'standard',0,409)
+        phrase = '明早和欧阳知微一起去。'
+        reply = request(port, '/v1/chat/completions',keys[0],phrase)
+        wire = json.loads(echo.calls[-1][1])['messages'][-1]['content']
+        check('欧阳知微' not in wire and '[[SR:' in wire, 'enhanced contact egress')
+        check(reply['choices'][0]['message']['content']=='Echo '+phrase,'enhanced contact restore')
+        before=len(echo.calls)
+        request(port,'/v1/chat/completions',keys[0], 'x'*9000,503)
+        check(len(echo.calls)==before,'over-limit enhanced request forwarded')
+        check(panel(1)['keys'][0]['mode']=='standard','other account changed')
+        request(port,'/v1/chat/completions',keys[1], 'x'*9000)
+        check(panel(0,kid,'standard',1)['version']==2,'reset policy')
+    term='QuartzDawnFixture'
+    for index,key in enumerate(keys):
+        reply=request(port,'/v1/chat/completions',key,term)
+        check(reply['choices'][0]['message']['content']=='Echo '+term,'word list restore')
+        check((term.encode() in echo.calls[-1][1])==bool(index),'word list isolation')
+    print('policy checks: scoped words, access, default and model availability',enabled)
 
 
 def run(stack, tmp, binary):
     real = os.getenv('PRIVACY_REDIS_SERVER')
+    policy = os.getenv('PRIVACY_REDIS_FSYNC', 'always')
+    check(policy in ('always','everysec'), 'unknown Redis fsync policy')
     if real:
         command = ['wsl.exe','-d',os.getenv('PRIVACY_WSL_DISTRO','AssetPiValidation'),'--exec',
-                   'python3','-I','-B','tools/privacy-proof/stack_real_redis.py',real]
+                   'python3','-I','-B','tools/privacy-proof/stack_real_redis.py',real,policy]
         work = ROOT
     else:
         helper = tmp / 'mini.exe'
@@ -264,12 +325,25 @@ def run(stack, tmp, binary):
     INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{key}','smoke',g.id FROM users u,groups g
       WHERE u.email='user@example.invalid' AND g.name='smoke';
     COMMIT;""")
+    user_id=int(sql("SELECT id FROM users WHERE email='user@example.invalid'"))
+    wordfile=tmp/'scoped-words.json'
+    wordfile.write_text(json.dumps([dict(user_id=user_id,words=['QuartzDawnFixture'])]),encoding='utf8')
+    env['GATEWAY_PRIVACY_WORDS_FILE']=str(wordfile)
+    model_dir=os.getenv('ASTRLINK_TEST_DIR')
+    if model_dir:
+        env['GATEWAY_PRIVACY_MODEL_DIR']=str(Path(model_dir).resolve(strict=True))
     # Direct SQL fixtures bypass normal scheduler notifications. Restart the
     # isolated app after seeding to load its account snapshot before traffic.
     app.terminate()
     app.wait(timeout=10)
     app = launch(binary)
-    reply = request(app_port, '/v1/chat/completions', key)
+    try:
+        reply = request(app_port, '/v1/chat/completions', key)
+    except Exception:
+        text=(tmp/'app.log').read_text(encoding='utf8',errors='replace').lower()
+        flags=['connection refused','no available','no eligible','service unavailable','no healthy','no account','scheduler','missing','timeout','failed','capacity','billing','insufficient','select_account','account selection']
+        print('first request diagnostics',len(echo.calls),{x:text.count(x) for x in flags if x in text})
+        raise
     check(len(echo.calls) == 1, 'expected one upstream request')
     _, raw, headers = echo.calls[0]
     check(EMAIL not in json.dumps(json.loads(raw)) + headers and key not in headers, 'upstream leak')
@@ -304,7 +378,7 @@ def run(stack, tmp, binary):
     check(stats=='10|9|1|2',f'bad aggregate counts {stats}')
     check(sql('select count(*),sum(input_tokens),sum(output_tokens),count(distinct user_id) from usage_logs')=='9|153|45|2','usage mismatch')
     print('two users: 9 masked, 1 denied, 9 usage rows, 153 input, 45 output')
-    verify_panel(app_port,sql)
+    tokens=verify_panel(app_port,sql)
     if os.getenv('PRIVACY_CLAUDE')=='1':
         third='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('claude','anthropic');
@@ -324,6 +398,7 @@ def run(stack, tmp, binary):
         ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
         check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
         print('Codex: real gateway, SSE reply restored')
+    verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
     verify_tool_replay(app_port,key,second,echo)
     retry_key = 'sk-' + secrets.token_hex(20)
     sql(f"""INSERT INTO groups(name,platform) VALUES ('retry','openai');
@@ -399,7 +474,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
+                policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':

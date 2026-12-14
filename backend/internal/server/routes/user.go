@@ -104,6 +104,8 @@ func RegisterUserRoutes(
 
 		// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）
 		authenticated.GET("/privacy/summary", panelRateLimiter.Heavy(), handler.PrivacySummary)
+		authenticated.GET("/privacy/policies", panelRateLimiter.Heavy(), handler.PrivacyPolicies)
+		authenticated.PUT("/privacy/policies/:id", panelRateLimiter.Heavy(), handler.UpdatePrivacyPolicy)
 		usage := authenticated.Group("/usage")
 		usage.Use(panelRateLimiter.Heavy())
 		{

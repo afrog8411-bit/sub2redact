@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/Wei-Shaw/sub2api/internal/privstats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 	"net/http/httptest"
@@ -8,7 +10,29 @@ import (
 	"testing"
 )
 
+func expectPrivacyPolicies(t *testing.T, count int) {
+	t.Helper()
+	db, m, err := sqlmock.New()
+	require.NoError(t, err)
+	m.MatchExpectationsInOrder(false)
+	m.ExpectExec("DELETE FROM privacy_daily_stats").WillReturnResult(sqlmock.NewResult(0, 0))
+	for range count {
+		m.ExpectQuery("SELECT COALESCE").WithArgs(int64(17), int64(11)).WillReturnRows(sqlmock.NewRows([]string{"mode", "version"}).AddRow("standard", 0))
+	}
+	stop := privstats.Start(db)
+	t.Cleanup(func() { stop(); require.NoError(t, m.ExpectationsWereMet()); db.Close() })
+}
+func TestPrivacyPolicyStoreUnavailable(t *testing.T) {
+	r := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "allowed"), true)
+	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"forbidden","input":"hello"}`))
+	req.Header.Set("Content-Type", "application/json")
+	out := httptest.NewRecorder()
+	r.ServeHTTP(out, req)
+	require.Equal(t, 503, out.Code)
+	require.Contains(t, out.Body.String(), "privacy_unavailable")
+}
 func TestPrivacyRouteOrder(t *testing.T) {
+	expectPrivacyPolicies(t, 6)
 	router := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "only-allowed"), true)
 	for _, path := range []string{"/v1/chat/completions", "/chat/completions"} {
 		for _, item := range []struct {
@@ -25,6 +49,7 @@ func TestPrivacyRouteOrder(t *testing.T) {
 	}
 }
 func TestPrivacyRejectsOtherGatewayProtocols(t *testing.T) {
+	expectPrivacyPolicies(t, 3)
 	router := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "only-allowed"), true)
 	for _, path := range []string{"/v1/messages", "/responses", "/backend-api/codex/responses", "/v1beta/models/text:generateContent", "/antigravity/v1/messages"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"forbidden"}`))
@@ -36,6 +61,7 @@ func TestPrivacyRejectsOtherGatewayProtocols(t *testing.T) {
 	}
 }
 func TestPrivacyNativeRoutes(t *testing.T) {
+	expectPrivacyPolicies(t, 4)
 	r := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "allowed"), true)
 	for _, path := range []string{"/v1/responses", "/responses", "/backend-api/codex/responses", "/v1/messages"} {
 		b := `{"model":"forbidden","input":"probe@outlook.com"}`

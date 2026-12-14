@@ -33,8 +33,8 @@ func newGatewayWithPrivacy(group *service.Group, enabled bool) *gin.Engine {
 		servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
 			groupID := int64(1)
 			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
-				GroupID: &groupID,
-				Group:   group,
+				ID: 11, UserID: 17, GroupID: &groupID,
+				Group: group,
 			})
 			c.Next()
 		}),

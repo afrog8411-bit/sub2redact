@@ -69,6 +69,7 @@ type scanner struct {
 	detect  func(string) ([]string, error)
 	seen    map[string]bool
 	scanned int
+	words   []string
 }
 
 func (p *scanner) scan(text string) (string, error) {
@@ -94,6 +95,13 @@ func (p *scanner) scan(text string) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	for _, term := range p.words {
+		if strings.Contains(text, term) {
+			if err := p.remember(term); err != nil {
+				return "", err
+			}
+		}
 	}
 	if err := p.contacts(text); err != nil {
 		return "", err
@@ -168,6 +176,7 @@ func (p *scanner) content(c gjson.Result) (string, error) {
 // Stable tokens help prefix reuse. Only the current exchange can restore them.
 type Engine struct {
 	key    [32]byte
+	words  map[int64][]string
 	detect func(string) ([]string, error)
 }
 
@@ -201,14 +210,25 @@ func (p *scanner) remember(value string) error {
 	return nil
 }
 func (e *Engine) Prepare(protocol string, body []byte, userID, keyID int64) (*Exchange, error) {
-	if e == nil {
+	mode := "standard"
+	if e != nil && e.detect != nil {
+		mode = "enhanced"
+	}
+	return e.PreparePolicy(protocol, body, userID, keyID, mode, 0)
+}
+func (e *Engine) PreparePolicy(protocol string, body []byte, userID, keyID int64, mode string, version int64) (*Exchange, error) {
+	if e == nil || version < 0 || (mode != "standard" && mode != "enhanced") || (mode == "enhanced" && e.detect == nil) {
 		return nil, ErrUnavailable
 	}
 	x := &Exchange{Protocol: protocol, values: make(map[string]string)}
-	p := scanner{x: x, tokens: make(map[string]string), detect: e.detect, seen: make(map[string]bool)}
+	p := scanner{x: x, tokens: make(map[string]string), words: e.words[userID]}
+	if mode == "enhanced" {
+		p.detect = e.detect
+		p.seen = make(map[string]bool)
+	}
 	if userID > 0 && keyID > 0 {
 		h := hmac.New(sha256.New, e.key[:])
-		fmt.Fprintf(h, "privacy-v1/%s/%d/%d", protocol, userID, keyID)
+		fmt.Fprintf(h, "privacy-v2/%s/%d/%d/%s/%d", protocol, userID, keyID, mode, version)
 		p.scope = h.Sum(nil)
 	}
 	if err := p.native(protocol, body); err != nil {

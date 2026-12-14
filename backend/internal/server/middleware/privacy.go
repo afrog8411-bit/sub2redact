@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"github.com/Wei-Shaw/sub2api/internal/privstats"
 	"io"
@@ -71,8 +72,12 @@ func PrivacyResponse() gin.HandlerFunc {
 }
 
 // PrivacyRequest runs after authentication and before any model routing read.
-func PrivacyRequest() gin.HandlerFunc { return PrivacyWithEngine(privacy.NewEngine(nil)) }
-func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc {
+func PrivacyRequest() gin.HandlerFunc                          { return PrivacyWithEngine(privacy.NewEngine(nil)) }
+func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc { return PrivacyWithPolicy(engine, nil) }
+
+type PolicyResolver func(context.Context, int64, int64) (string, int64, error)
+
+func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		protocol := privacyProtocol(c)
 		if protocol == "" {
@@ -119,7 +124,19 @@ func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc {
 		if RejectRequestBodyMemoryOverload(c, httputil.ReserveRequestBodyMemory(req.Context(), privacy.MaxChatBytes)) {
 			return
 		}
-		x, err := engine.Prepare(protocol, raw, userID, keyID)
+		var x *privacy.Exchange
+		if resolve == nil {
+			x, err = engine.Prepare(protocol, raw, userID, keyID)
+		} else {
+			ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+			mode, version, resolveErr := resolve(ctx, userID, keyID)
+			cancel()
+			if resolveErr != nil {
+				reject(503, "privacy_unavailable")
+				return
+			}
+			x, err = engine.PreparePolicy(protocol, raw, userID, keyID, mode, version)
+		}
 		if errors.Is(err, privacy.ErrUnavailable) {
 			reject(503, "privacy_unavailable")
 			return

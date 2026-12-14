@@ -11,6 +11,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/privacy"
+	"github.com/Wei-Shaw/sub2api/internal/privstats"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -41,7 +42,12 @@ func RegisterGatewayRoutes(
 				panic(fmt.Errorf("privacy model unavailable: %w", err))
 			}
 		}
-		protect = middleware.PrivacyWithEngine(privacy.NewEngine(detector))
+		privstats.SetEnhancedAvailable(detector != nil)
+		engine, err := privacy.NewConfiguredEngine(detector, cfg.Gateway.PrivacyWordsFile)
+		if err != nil {
+			panic(err)
+		}
+		protect = middleware.PrivacyWithPolicy(engine, privstats.ResolvePolicy)
 		r.Use(middleware.PrivacyResponse())
 	}
 	bodyMemoryBudget := pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)
