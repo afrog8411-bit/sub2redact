@@ -4,6 +4,16 @@ import { describe, expect, it } from 'vitest'
 import PrivacyProofView from '@/views/PrivacyProofView.vue'
 
 describe('scoped privacy evidence', () => {
+  it('separates operator commitments and planned coverage from optional local protection', () => {
+    const view = mount(PrivacyProofView, { global: { stubs: { RouterLink: true } } })
+    expect(view.text()).toContain('站长承诺不人工查看')
+    expect(view.text()).toContain('服务器仍会收到')
+    expect(view.text()).toContain('计划为所有用户默认开启')
+    const download = view.get('a[href="https://github.com/yetone/Magpie/releases/latest"]')
+    expect(download.text()).toContain('Magpie')
+    expect(download.attributes('rel')).toBe('noopener noreferrer')
+  })
+
   it('discloses simulated egress proof without claiming retention or deployment', () => {
     const view = mount(PrivacyProofView, {
       global: { stubs: { RouterLink: true } }

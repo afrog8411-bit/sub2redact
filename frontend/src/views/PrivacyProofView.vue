@@ -2,9 +2,22 @@
   <main class="min-h-screen bg-slate-950 px-5 py-12 text-slate-100 sm:py-20">
     <div class="mx-auto max-w-4xl">
       <router-link to="/home" class="text-sm text-teal-300 hover:underline">← 返回首页 / Home</router-link>
-      <p class="mt-12 text-xs font-bold uppercase tracking-widest text-teal-300">Sub2API / Privacy Proof</p>
+      <p class="mt-12 text-xs font-bold uppercase tracking-widest text-teal-300">Sub2Redact / Privacy Proof</p>
       <h1 class="mt-4 text-4xl font-bold tracking-tight sm:text-6xl">隐私验单</h1>
       <p class="mt-5 max-w-2xl text-lg leading-relaxed text-slate-300">模型实际收到了什么？站内哪些地方查过原文？这两个问题分开验证。</p>
+      <section aria-labelledby="privacy-promise" class="mt-8 space-y-3 leading-relaxed text-slate-300">
+        <h2 id="privacy-promise" class="text-xl font-semibold text-slate-100">站长的隐私承诺</h2>
+        <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容，并在转发前自动处理。</p>
+        <p>我们计划为所有用户默认开启服务端脱敏。当前只有经过脱敏入口、且被规则识别的文本会被替换或拦截。原入口、图片和附件尚未通过验证。</p>
+      </section>
+      <section aria-labelledby="local-privacy" class="mt-6 rounded-2xl border border-teal-300/25 bg-teal-300/5 p-5">
+        <h2 id="local-privacy" class="text-xl font-semibold">想在发送前先脱敏？</h2>
+        <p class="mt-2 leading-relaxed text-slate-300">你可以在自己的设备上安装开源工具 Magpie，开启脱敏并让客户端通过它连接本站。先用虚构信息测试。未识别的内容和其余上下文仍会发到本站。</p>
+        <a href="https://github.com/yetone/Magpie/releases/latest" target="_blank" rel="noopener noreferrer"
+          class="mt-4 inline-flex rounded-lg bg-teal-300 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-200 focus-visible:outline focus-visible:outline-offset-4 focus-visible:outline-teal-200">
+          下载 Magpie（GitHub 官方发布页）↗
+        </a>
+      </section>
       <p class="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-100" role="status">
         这页展示隔离测试证据，不代表这个站点的生产配置或真实用户流量已通过核验。
       </p>
@@ -22,9 +35,7 @@
         <p>Magpie 版本：{{ evidence.software.magpie_version }}</p>
       </section>
       <section class="mt-10 border-t border-slate-700 pt-7">
-        <h2 class="text-xl font-semibold">谁能看见原文？</h2>
-        <p class="mt-3 max-w-2xl leading-relaxed text-slate-300">托管的脱敏入口会先收到原文。想让中转站也看不到原文，请在自己的设备上脱敏。直接走原入口、图片和附件也不在本页已验证的范围内。</p>
-        <details class="mt-6 rounded-xl border border-slate-700 p-4">
+        <details class="rounded-xl border border-slate-700 p-4">
           <summary class="cursor-pointer font-medium text-teal-200">查看复跑方法</summary>
           <p class="mt-3 text-sm text-slate-300">在代码仓库中按 tools/privacy-proof/README.md 使用合成数据复跑。不要输入真实密钥或用户数据。本页不会向模型发送内容。</p>
         </details>
