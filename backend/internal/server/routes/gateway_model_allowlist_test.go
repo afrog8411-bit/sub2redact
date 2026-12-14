@@ -17,6 +17,10 @@ import (
 )
 
 func newGatewayRoutesTestRouterWithGroup(group *service.Group) *gin.Engine {
+	return newGatewayWithPrivacy(group, false)
+}
+
+func newGatewayWithPrivacy(group *service.Group, enabled bool) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterGatewayRoutes(
@@ -41,8 +45,9 @@ func newGatewayRoutesTestRouterWithGroup(group *service.Group) *gin.Engine {
 		nil,
 		&config.Config{
 			Gateway: config.GatewayConfig{
-				MaxBodySize:     1024 * 1024,
-				TextMaxBodySize: 1024 * 1024,
+				ChatPrivacyPilot: enabled,
+				MaxBodySize:      1024 * 1024,
+				TextMaxBodySize:  1024 * 1024,
 			},
 		},
 	)

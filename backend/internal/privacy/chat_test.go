@@ -1,0 +1,38 @@
+package privacy
+
+import (
+	"errors"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+	"strings"
+	"testing"
+)
+
+func TestChatPrivacy(t *testing.T) {
+	const body = `{"model":"fixture","stream":true,"messages":[{"role":"system","content":"Email: probe@outlook.com"},{"role":"user","content":[{"type":"text","text":"Email: probe@outlook.com"}]}]}`
+	a, err := PrepareChat([]byte(body))
+	require.NoError(t, err)
+	defer a.Close()
+	require.NotContains(t, string(a.Body), "probe@outlook.com")
+	s := gjson.GetBytes(a.Body, "messages.0.content").String()
+	require.Equal(t, s, gjson.GetBytes(a.Body, "messages.1.content.0.text").String())
+	require.Equal(t, "Email: probe@outlook.com", a.Restore(s))
+	b, err := PrepareChat([]byte(body))
+	require.NoError(t, err)
+	defer b.Close()
+	require.Equal(t, s, b.Restore(s))
+	a.Close()
+	require.Equal(t, s, a.Restore(s))
+}
+func TestRejectUnverifiedFields(t *testing.T) {
+	for _, body := range []string{`{"model":"m","messages":[],"messages":[]}`, `{"model":"m","messages":[{"role":"user","content":"x","content":"z"}]}`, `{"model":"m","messages":[{"role":"user","content":"x"}],"metadata":{"key":"value"}}`, `{"model":"m","messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, `{"model":"m","messages":[{"role":"user","content":"x"}],"temperature":"probe@outlook.com"}`, `{"model":"m","messages":[{"role":"user","content":"[[SR:bad]]"}]}`} {
+		x, err := PrepareChat([]byte(body))
+		require.Error(t, err)
+		require.Nil(t, x)
+	}
+}
+func TestBlockSecret(t *testing.T) {
+	x, err := PrepareChat([]byte(`{"model":"fixture","messages":[{"role":"user","content":"API_KEY=sk-` + strings.Repeat("xy"+"7q29Qz", 5) + `"}]}`))
+	require.True(t, errors.Is(err, ErrBlocked))
+	require.Nil(t, x)
+}
