@@ -3,14 +3,23 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'backend/cmd/server/**'
+      - 'backend/internal/config/**'
+      - 'backend/internal/handler/**'
+      - 'backend/internal/server/**'
+      - 'backend/migrations/**'
       - 'backend/internal/privacy/**'
       - 'backend/internal/privstats/**'
-      - 'backend/internal/server/middleware/privacy*.go'
-      - 'backend/internal/server/routes/gateway*.go'
       - 'deploy/magpie-privacy/**'
       - 'deploy/docker-compose*.yml'
       - 'tools/privacy-proof/**'
       - 'frontend/src/features/privacy-proof/**'
+      - 'frontend/src/views/user/PrivacyCenterView.vue'
+      - 'frontend/src/views/user/__tests__/PrivacyCenterView.spec.ts'
+      - 'frontend/src/router/**'
+      - 'frontend/src/i18n/**'
+      - 'frontend/pnpm-lock.yaml'
+      - 'frontend/package.json'
       - 'frontend/src/views/PrivacyProofView.vue'
       - '.github/workflows/privacy-proof.yml'
 
@@ -18,6 +27,27 @@ permissions:
   contents: read
 
 jobs:
+  privacy-panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run src/features/privacy-proof src/views/user/__tests__/PrivacyCenterView.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
+      - run: pnpm run typecheck
   embedded-privacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -38,6 +68,14 @@ jobs:
       - name: Verify privacy gateway routes and WebSocket turns
         working-directory: backend
         run: go test -tags unit -count=1 ./internal/server/middleware ./internal/server/routes -run TestPrivacy
+      - name: Verify policy ownership and protection defaults
+        working-directory: backend
+        run: go test -tags unit -count=1 ./internal/config ./internal/handler -run Privacy
+      - name: Verify policy migrations in a disposable database
+        working-directory: backend
+        run: |
+          docker pull pgvector/pgvector:pg16
+          go test -tags integration -count=1 ./internal/privstats -run '^TestPrivacyPolicyPostgres$'
       - name: Check independent deployment overlay
         env:
           POSTGRES_PASSWORD: synthetic-validation
