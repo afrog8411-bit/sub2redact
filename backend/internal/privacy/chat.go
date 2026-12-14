@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -64,12 +65,11 @@ type scanner struct {
 	fields int
 }
 
-func (p *scanner) mask(text string) (string, error) {
+func (p *scanner) scan(text string) (string, error) {
 	p.fields++
 	if p.fields > 4096 || strings.Contains(text, markerStart) {
 		return "", ErrUnsupported
 	}
-	var out strings.Builder
 	pos := 0
 	err := magpie.Scan(text, func(start, end int, kind string) error {
 		switch kind {
@@ -95,19 +95,13 @@ func (p *scanner) mask(text string) (string, error) {
 			p.x.values[token] = strings.Clone(value)
 			p.tokens[value] = token
 		}
-		out.WriteString(text[pos:start])
-		out.WriteString(token)
 		pos = end
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	if pos == 0 {
-		return text, nil
-	}
-	out.WriteString(text[pos:])
-	return out.String(), nil
+	return text, nil
 }
 
 // Reject duplicate keys before different downstream parsers can disagree on
@@ -132,7 +126,7 @@ func object(v gjson.Result) (map[string]gjson.Result, error) {
 }
 func (p *scanner) content(c gjson.Result) (string, error) {
 	if c.Type == gjson.String {
-		return p.mask(c.Str)
+		return p.scan(c.Str)
 	}
 	if !c.IsArray() {
 		return "", ErrUnsupported
@@ -151,7 +145,7 @@ func (p *scanner) content(c gjson.Result) (string, error) {
 	if !valid || text.Len() == 0 {
 		return "", ErrUnsupported
 	}
-	return p.mask(text.String())
+	return p.scan(text.String())
 }
 
 type message struct {
@@ -195,6 +189,28 @@ func (p *scanner) messages(input gjson.Result) ([]message, error) {
 	}
 	if len(msgs) == 0 {
 		return nil, ErrUnsupported
+	}
+	// A later message can establish that an earlier numeric ID is a phone.
+	// Replace exact matches across this request only, longest values first.
+	if len(p.tokens) > 0 {
+		keys := make([]string, 0, len(p.tokens))
+		for k := range p.tokens {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+		pairs := make([]string, 0, 2*len(keys))
+		for _, k := range keys {
+			pairs = append(pairs, k, p.tokens[k])
+		}
+		replace := strings.NewReplacer(pairs...)
+		for i, msg := range msgs {
+			switch v := msg.Content.(type) {
+			case string:
+				msgs[i].Content = replace.Replace(v)
+			case []map[string]string:
+				v[0]["text"] = replace.Replace(v[0]["text"])
+			}
+		}
 	}
 	return msgs, nil
 }

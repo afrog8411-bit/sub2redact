@@ -104,3 +104,17 @@ func TestPrivacyReplyDanglingBracket(t *testing.T) {
 		require.Equal(t, "items[", joined)
 	}
 }
+
+func TestPrivacyReplyBracketBeforeToken(t *testing.T) {
+	w, r := replyWriter("text/event-stream")
+	for _, piece := range []string{"[[SR:unknown " + replyTag[:6], replyTag[6:]} {
+		_, err := w.WriteString(fmt.Sprintf("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", piece))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Finish())
+	var got string
+	for _, line := range strings.Split(r.Body.String(), "\n") {
+		got += gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.content").String()
+	}
+	require.Equal(t, "[[SR:unknown "+replyValue, got)
+}

@@ -2,10 +2,12 @@ package privacy
 
 import (
 	"errors"
-	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestChatPrivacy(t *testing.T) {
@@ -35,4 +37,42 @@ func TestBlockSecret(t *testing.T) {
 	x, err := PrepareChat([]byte(`{"model":"fixture","messages":[{"role":"user","content":"API_KEY=sk-` + strings.Repeat("xy"+"7q29Qz", 5) + `"}]}`))
 	require.True(t, errors.Is(err, ErrBlocked))
 	require.Nil(t, x)
+}
+
+func TestPrivacyRepeatedPhone(t *testing.T) {
+	for _, content := range []string{`{"role":"user","content":"order_id=13800138000"},{"role":"user","content":"电话：13800138000"}`, `{"role":"user","content":"电话：13800138000"},{"role":"user","content":"order_id=13800138000"}`} {
+		x, err := PrepareChat([]byte(`{"model":"m","messages":[` + content + `]}`))
+		require.NoError(t, err)
+		require.NotContains(t, string(x.Body), "13800138000")
+		x.Close()
+	}
+}
+
+func TestPrivacyStandaloneOrderID(t *testing.T) {
+	x, err := PrepareChat([]byte(`{"model":"m","messages":[{"role":"user","content":"order_id=13800138000"}]}`))
+	require.NoError(t, err)
+	defer x.Close()
+	require.Contains(t, string(x.Body), "13800138000")
+	require.False(t, x.Active())
+}
+func BenchmarkPrivacyChat(b *testing.B) {
+	for _, size := range []int{4, 32, 128} {
+		b.Run(fmt.Sprintf("%dKiB", size), func(b *testing.B) {
+			const code = "func f(x int) int {return x + 1} "
+			input := []byte(`{"model":"fixture","messages":[{"role":"user","content":"` + strings.Repeat(code, 1024*size/len(code)) + ` Email: probe@outlook.com"}]}`)
+			b.ReportAllocs()
+			b.SetBytes(int64(len(input)))
+			for b.Loop() {
+				x, err := PrepareChat(input)
+				if err != nil {
+					b.Fatal(err)
+				}
+				output := x.Restore(gjson.GetBytes(x.Body, "messages.0.content").String())
+				x.Close()
+				if !strings.HasSuffix(output, "probe@outlook.com") {
+					b.Fatal("missing restored suffix")
+				}
+			}
+		})
+	}
 }

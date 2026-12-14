@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"compress/gzip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -61,5 +62,20 @@ func TestPrivacyChatIngress(t *testing.T) {
 			require.Equal(t, 422, res.Code)
 			require.Equal(t, 1, calls)
 		}
+	}
+}
+
+func TestPrivacyChatLimits(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		code int
+	}{{strings.Repeat("a", (2<<20)+1), 413}, {`{"model":"fixture","messages":[{"role":"user","content":"hello"}]}`, 503}} {
+		router := gin.New()
+		router.POST("/chat/completions", PrivacyResponse(), RequestBodyLimit(4<<20, httputil.NewBodyMemoryBudget(1<<20)), PrivacyRequest(), func(c *gin.Context) { t.Error("over-limit body reached relay") })
+		req := httptest.NewRequest("POST", "/chat/completions", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, tc.code, res.Code)
 	}
 }
