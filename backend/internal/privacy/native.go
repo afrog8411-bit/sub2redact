@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie"
 	"github.com/tidwall/gjson"
 )
 
@@ -51,7 +52,7 @@ var nativeShapes = map[string]nativeFields{
 	"function_call":        {"type": "=function_call", "call_id": "id", "name": "id", "arguments": "args", "status": "=completed"},
 	"function_call_output": {"type": "=function_call_output", "call_id": "id", "output": "openText", "status": "=completed"},
 	"message":              {"role": "=user assistant", "content": "content"},
-	"tool_use":             {"type": "=tool_use", "id": "id", "name": "id", "input": "data", "cache_control": "cache"},
+	"tool_use":             {"type": "=tool_use", "id": "id", "name": "id", "input": "arguments", "cache_control": "cache"},
 	"tool_result":          {"type": "=tool_result", "tool_use_id": "id", "content": "system", "is_error": "bool", "cache_control": "cache"},
 	"openBlock":            {"type": "=input_text output_text", "text": "text"},
 	"block":                {"type": "=text", "text": "text", "cache_control": "cache"},
@@ -73,8 +74,9 @@ var nativeRequired = map[string][]string{
 
 type nativeRequest struct {
 	*scanner
-	nodes int
-	fixed []string
+	nodes     int
+	fixed     []string
+	arguments bool
 }
 
 type nativeArgs map[string]any
@@ -109,6 +111,11 @@ func (p *scanner) native(protocol string, body []byte) error {
 }
 
 func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error) {
+	if kind == "arguments" {
+		n.arguments = true
+		defer func() { n.arguments = false }()
+		kind = "data"
+	}
 	n.nodes++
 	if depth > 32 || n.nodes > 16384 {
 		return nil, ErrUnsupported
@@ -184,7 +191,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		if v.Type != gjson.String || !gjson.Valid(v.Str) {
 			return nil, ErrUnsupported
 		}
-		obj, err := n.read("data", gjson.Parse(v.Str), depth+1)
+		obj, err := n.read("arguments", gjson.Parse(v.Str), depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -278,6 +285,11 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 			continue
 		}
 		if kind == "data" {
+			// Field names are meaningful in decoded calls, but property names
+			// in an input schema describe a type rather than a supplied value.
+			if n.arguments && magpie.SecretName(k) && child.Type != gjson.Null && !(child.Type == gjson.String && child.Str == "") {
+				return nil, ErrBlocked
+			}
 			if _, err := n.scan(k); err != nil {
 				return nil, err
 			}

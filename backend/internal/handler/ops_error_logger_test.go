@@ -2233,3 +2233,23 @@ func TestOpsErrorLoggerMiddleware_RecordsClientClosedWhenIgnoreContextCanceledDi
 	job := <-opsErrorLogQueue
 	require.Equal(t, statusClientClosedRequest, job.entry.StatusCode)
 }
+
+func TestPrivacySkipsOpsCapture(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 4)
+	settings := &ingressRejectSettingRepo{}
+	repo := &ingressRejectOpsRepo{}
+	ops := service.NewOpsService(repo, settings, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	settings.getValueCalls = 0
+	router := gin.New()
+	router.POST("/v1/messages", middleware2.PrivacyResponse(), OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
+		_, captured := c.Writer.(*opsCaptureWriter)
+		require.False(t, captured)
+		c.JSON(502, gin.H{"error": "synthetic failure"})
+	})
+	out := httptest.NewRecorder()
+	router.ServeHTTP(out, httptest.NewRequest("POST", "/v1/messages", nil))
+	require.Equal(t, 502, out.Code)
+	require.Zero(t, settings.getValueCalls)
+	require.Zero(t, repo.insertCalls)
+	require.Zero(t, OpsErrorLogEnqueuedTotal())
+}

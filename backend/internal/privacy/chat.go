@@ -95,6 +95,9 @@ func (p *scanner) scan(text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := p.contacts(text); err != nil {
+		return "", err
+	}
 	if p.detect != nil && text != "" && !p.seen[text] {
 		p.scanned += len(text)
 		if p.scanned > maxGuardText || len(p.seen) >= 64 {

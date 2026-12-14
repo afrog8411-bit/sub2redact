@@ -12,3 +12,9 @@ func Scan(text string, visit func(start, end int, kind string) error) error {
 	}
 	return nil
 }
+
+func VisitChineseNames(text string, visit func(string) error) error {
+	return redact.VisitChineseNames(text, visit)
+}
+func IsFullName(s string) bool { return redact.IsFullName(s) }
+func SecretName(s string) bool { return redact.SecretName(s) }

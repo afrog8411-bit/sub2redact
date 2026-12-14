@@ -1,5 +1,7 @@
 """Windows: python tools/privacy-proof/stack_smoke.py [path/to/sub2redact-rc.exe]."""
 import contextlib
+import datetime
+import hashlib
 import claude_probe
 import codex_probe
 from concurrent.futures import ThreadPoolExecutor
@@ -110,10 +112,18 @@ def request(port, path, key=None, text=EMAIL, expected=200):
 
 
 def run(stack, tmp, binary):
-    helper = tmp / 'mini.exe'
-    sp.run(['go', 'build', '-mod=readonly', '-o', helper, Path(__file__).with_name('stack_redis.go').resolve()],
-           cwd=BACKEND, env=dict(os.environ, GOPROXY='off'), check=True)
-    redis = stack.enter_context(sp.Popen([helper], cwd=tmp, stdin=sp.PIPE, stdout=sp.PIPE))
+    real = os.getenv('PRIVACY_REDIS_SERVER')
+    if real:
+        command = ['wsl.exe','-d',os.getenv('PRIVACY_WSL_DISTRO','AssetPiValidation'),'--exec',
+                   'python3','-I','-B','tools/privacy-proof/stack_real_redis.py',real]
+        work = ROOT
+    else:
+        helper = tmp / 'mini.exe'
+        sp.run(['go', 'build', '-mod=readonly', '-o', helper, Path(__file__).with_name('stack_redis.go').resolve()],
+               cwd=BACKEND, env=dict(os.environ, GOPROXY='off'), check=True)
+        command = [helper]
+        work = tmp
+    redis = stack.enter_context(sp.Popen(command, cwd=work, stdin=sp.PIPE, stdout=sp.PIPE))
     stack.callback(redis.stdin.close)
     redis_port = int(redis.stdout.readline())
     echo = stack.enter_context(http.server.ThreadingHTTPServer((HOST, 0), Echo))
@@ -255,18 +265,39 @@ def run(stack, tmp, binary):
         time.sleep(.25)
     check(billed=='1','retry usage mismatch')
     print('503 retry: both attempts masked and one usage row')
-    redis.stdin.write((marker+'\n').encode());redis.stdin.flush()
-    check(redis.stdout.readline().strip()==b'true','cache check failed')
     log.flush()
-    check((tmp/'app.log').stat().st_size>0 and marker.encode() not in (tmp/'app.log').read_bytes(),'application log check failed')
-    dump=sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],capture_output=True,check=True,timeout=60).stdout
-    check(b'usage_logs' in dump and marker.encode() not in dump,'database check failed')
-    print('synthetic marker absent from application stdout/stderr, PostgreSQL data dump, miniredis DB0 snapshot')
+    logs = (tmp/'app.log').read_bytes()
+    dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
+                  capture_output=True,check=True,timeout=60).stdout
+    check(logs and b'usage_logs' in dump, 'missing retention evidence')
+    for needle in [marker, 'probe@outlook.com', 'Sample12'*5]:
+        redis.stdin.write((needle+'\n').encode())
+        redis.stdin.flush()
+        check(redis.stdout.readline().strip()==b'true','cache check failed')
+        check(needle.encode() not in logs,'application log check failed')
+        check(needle.encode() not in dump,'database check failed')
+    print('synthetic markers absent from stdout/stderr, PostgreSQL data dump and',
+          'Redis RDB + AOF' if real else 'miniredis DB0')
+
+
+
+    with binary.open('rb') as executable:
+        digest = hashlib.file_digest(executable, 'sha256').hexdigest()
+    return dict(schema='sub2redact-stack-v1', environment='isolated_synthetic',
+                tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                executable_sha256=digest, migrations=len(applied),
+                storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],
+                initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
+                retry=dict(attempts=len(attempts), usage_rows=int(billed)),
+                codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
+                markers_absent=True)
 
 
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT.parent / 'tmp/sub2redact-rc.exe'
     with tempfile.TemporaryDirectory(prefix='sub2smoke-') as folder:
         with contextlib.ExitStack() as stack:
-            run(stack, Path(folder), binary)
+            receipt = run(stack, Path(folder), binary)
     print('cleanup complete')
+    if filename:=os.getenv('PRIVACY_STACK_RECEIPT'):
+        Path(filename).write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf8',newline='\n')

@@ -1,0 +1,26 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-14T18:36:49.839980+00:00",
+  "executable_sha256": "bc2df1a0d82c1d5bd37d9d16bc2157f4ece4ffc3c5a73133db97d653ef896e53",
+  "migrations": 307,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": true,
+  "claude_sse": true,
+  "markers_absent": true
+}

@@ -3,6 +3,10 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'backend/internal/privacy/**'
+      - 'backend/internal/privstats/**'
+      - 'backend/internal/server/middleware/privacy*.go'
+      - 'backend/internal/server/routes/gateway*.go'
       - 'deploy/magpie-privacy/**'
       - 'deploy/docker-compose*.yml'
       - 'tools/privacy-proof/**'
@@ -14,6 +18,30 @@ permissions:
   contents: read
 
 jobs:
+  embedded-privacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Test embedded text engines and counters under the race detector
+        working-directory: backend
+        env:
+          GIN_MODE: release
+          PRIVACY_EVAL: '1'
+        run: go test -race -count=1 ./internal/privacy ./internal/privstats
+      - name: Verify privacy gateway routes and WebSocket turns
+        working-directory: backend
+        run: go test -tags unit -count=1 ./internal/server/middleware ./internal/server/routes -run TestPrivacy
+      - name: Check independent deployment overlay
+        env:
+          POSTGRES_PASSWORD: synthetic-validation
+        run: docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml config --quiet
   isolated-proof:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -34,6 +62,7 @@ jobs:
           curl --fail --location --silent --show-error --max-time 90 \
             https://github.com/yetone/magpie/releases/download/v0.1.6462/magpie-cli-linux-amd64 \
             --output "${RUNNER_TEMP}/magpie"
+          echo "b670e0e983d0cc4a9769055c7b23d9eb7ac40b24b3c0b8e87edea39096f6a91c  ${RUNNER_TEMP}/magpie" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/magpie"
           python3 tools/privacy-proof/run_receipt.py "${RUNNER_TEMP}/magpie" --output privacy-receipt.json
       - uses: actions/upload-artifact@v4

@@ -31,3 +31,7 @@ POST `/chat/completions`、`/v1/chat/completions`、`/v1/messages`、`/responses
 从 frontend 目录运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，使用 pnpm 9。在 backend 目录执行 `go build -tags embed -o ../../tmp/sub2redact-rc.exe ./cmd/server`。Windows 下需要可用的 docker.cmd、本地 pgvector/pgvector:pg16 镜像和已缓存 Go 依赖。从仓库根目录执行 `python -B tools/privacy-proof/stack_smoke.py`。可选 `PRIVACY_CLAUDE=1` 及 `PRIVACY_CODEX_EXE` 指向原生 codex.exe。仅在隔离环境使用，脚本创建独立 PostgreSQL 和临时 miniredis，CLI 使用临时配置和本地拒绝代理。外网访问限制依赖客户端代理设置，未做操作系统级断网证明。
 
 内置规则及 CPU 推理源自 Magpie v0.1.6462，保留在 `backend/internal/privacy/magpie` 的 LICENSE 与 THIRD_PARTY_NOTICES。引擎仅使用 Places 扫描规则，映射只存在于当前请求。独立 Magpie 入口仍可用作测试对照，双重替换未验收。
+
+## 使用真实 Redis 复测
+
+设置 `PRIVACY_WSL_DISTRO` 为已有测试 WSL 发行版，`PRIVACY_REDIS_SERVER` 为该发行版中 Redis 可执行文件的绝对路径。同目录应提供 redis-cli。脚本仅启动回环临时实例，启用追加日志并保存未压缩快照。`PRIVACY_STACK_RECEIPT` 指定完整验单输出路径，全部断言通过且资源清理完毕后才写入。未设置 Redis 路径时使用 miniredis，页面不会将它计为完整 Redis 检查。公开页面展示先前已通过的独立验单，最终构建摘要另存于 [candidate-receipt.json](candidate-receipt.json)。

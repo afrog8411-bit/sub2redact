@@ -8,7 +8,7 @@
       <section aria-labelledby="privacy-promise" class="mt-8 space-y-3 leading-relaxed text-slate-300">
         <h2 id="privacy-promise" class="text-xl font-semibold text-slate-100">站长的隐私承诺</h2>
         <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容，并在转发前自动处理。</p>
-        <p>我们计划为所有用户默认开启 Chat、Responses 和 Messages 的服务端文本脱敏。本站线上启用状态未知。只有经过脱敏流程、且被规则识别的文本才会被替换或拦截。图片和附件尚未通过验证。</p>
+        <p>此版本为所有用户默认开启 Chat、Responses 和 Messages 的服务端文本脱敏。本站线上启用状态未知。只有经过脱敏流程、且被规则识别的文本才会被替换或拦截。默认规则可能漏检。保护模式会拒绝图片、附件和未支持的请求。</p>
       </section>
       <section aria-labelledby="local-privacy" class="mt-6 rounded-2xl border border-teal-300/25 bg-teal-300/5 p-5">
         <h2 id="local-privacy" class="text-xl font-semibold">想在发送前先脱敏？</h2>
@@ -28,8 +28,18 @@
           <p class="mt-2 text-sm leading-relaxed text-slate-300">{{ check.detail }}</p>
         </article>
       </section>
+      <section v-if="hasStack" aria-labelledby="stack-heading" class="mt-6 space-y-3 rounded-xl border border-slate-700 bg-slate-900 p-5 text-sm leading-relaxed text-slate-300">
+        <h2 id="stack-heading" class="text-lg font-semibold text-slate-100">内置网关 · 隔离整栈验单</h2>
+        <p>两位模拟用户的首批请求中，9 次脱敏转发，1 次拦截。另一次模拟上游故障触发重试，两次出站正文一致，只记了 1 条用量。</p>
+        <p>Codex 和 Claude Code 分别完成单轮流式回显。测试使用模拟上游和合成内容，未检查生产备份或外部监控。</p>
+        <details class="break-all text-xs text-slate-400">
+          <summary class="cursor-pointer text-teal-200">查看被测程序与时间</summary>
+          <p class="mt-2">{{ stack.tested_utc }} · {{ stack.migrations }} 项迁移</p>
+          <p>SHA-256 {{ stack.executable_sha256 }}</p>
+        </details>
+      </section>
       <section v-if="hasReceipt" aria-label="验单出处" class="mt-6 space-y-2 break-all rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs text-slate-300">
-        <p>证据来源：隔离环境 · 模拟上游</p>
+        <p>独立 Magpie 入口 · 历史模拟验单</p>
         <p>测试时间（UTC）：{{ evidence.run_at_utc }}</p>
         <p>被测代码提交：{{ evidence.software.sub2api_commit }}</p>
         <p>Magpie 版本：{{ evidence.software.magpie_version }}</p>
@@ -37,7 +47,7 @@
       <section class="mt-10 border-t border-slate-700 pt-7">
         <details class="rounded-xl border border-slate-700 p-4">
           <summary class="cursor-pointer font-medium text-teal-200">查看复跑方法</summary>
-          <p class="mt-3 text-sm text-slate-300">在代码仓库中按 tools/privacy-proof/README.md 使用合成数据复跑。不要输入真实密钥或用户数据。本页不会向模型发送内容。</p>
+          <p class="mt-3 text-sm text-slate-300">在代码仓库中按 tools/privacy-proof/chat-pilot.md 和 tools/privacy-proof/README.md 使用合成数据复跑。不要输入真实密钥或用户数据。本页不会向模型发送内容。</p>
         </details>
       </section>
     </div>
@@ -46,8 +56,11 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import stack from '@/features/privacy-proof/stack.json'
+import { completeStackCheck } from '@/features/privacy-proof/stack'
 import evidence from '@/features/privacy-proof/evidence.json'
 
+const hasStack = completeStackCheck(stack)
 const requiredCases = ['chat_json', 'chat_sse', 'responses_to_chat', 'messages_to_chat', 'tool_result_chat', 'explicit_block_no_egress']
 const hasReceipt = computed(() =>
   evidence.environment === 'isolated_synthetic' &&
@@ -70,9 +83,11 @@ const checks = computed(() => {
     },
     {
       title: '站内留存',
-      label: '整栈 · 未检查',
-      detail: '工具已就绪。真实部署的日志、数据库、缓存和备份还没有跑完留存验收。',
-      confirmed: false
+      label: hasStack ? '隔离整栈 · 已抽查' : '隔离整栈 · 未检查',
+      detail: hasStack
+        ? '在应用输出、PostgreSQL 数据导出和 Redis 快照及追加日志中未发现指定测试标记。生产整栈 · 未检查。'
+        : '没有完整的隔离检查记录。生产整栈 · 未检查。',
+      confirmed: hasStack
     },
     {
       title: '线上部署',
