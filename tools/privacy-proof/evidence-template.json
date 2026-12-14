@@ -1,0 +1,25 @@
+{
+  "schema": "privacy-proof/receipt-v1",
+  "environment": "isolated_synthetic",
+  "run_at_utc": null,
+  "software": {
+    "sub2api_commit": null,
+    "magpie_version": null,
+    "image_digest": null,
+    "nonsecret_policy_digest": null
+  },
+  "egress": {
+    "status": "not_run",
+    "observation_point": null,
+    "cases": []
+  },
+  "retention": {
+    "status": "not_run",
+    "report": null
+  },
+  "live_deployment": {
+    "status": "unverified",
+    "checked_at_utc": null,
+    "observed_version": null
+  }
+}

@@ -1,0 +1,42 @@
+# Optional overlay for docker-compose.yml. Does not change the Sub2API listener.
+x-magpie-image: &magpie-image ghcr.io/yetone/magpie:0.1.6462
+
+services:
+  magpie-privacy-init:
+    image: *magpie-image
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        mkdir -p /config/magpie
+        if [ ! -e /config/magpie/settings.json ]; then
+          cp /seed/settings.json /config/magpie/.privacy-settings.tmp
+          mv /config/magpie/.privacy-settings.tmp /config/magpie/settings.json
+        fi
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - magpie_privacy_data:/config
+      - ./magpie-privacy/settings.json:/seed/settings.json:ro
+
+  magpie-privacy:
+    image: *magpie-image
+    command: ["serve"]
+    depends_on:
+      magpie-privacy-init:
+        condition: service_completed_successfully
+      sub2api:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${MAGPIE_PRIVACY_PORT:-3425}:3425"
+    volumes:
+      - magpie_privacy_data:/config
+    networks:
+      - sub2api-network
+    mem_limit: 384m
+    cpus: 1.0
+
+volumes:
+  magpie_privacy_data:

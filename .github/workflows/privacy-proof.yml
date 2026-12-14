@@ -1,0 +1,43 @@
+name: Privacy proof
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'deploy/magpie-privacy/**'
+      - 'deploy/docker-compose*.yml'
+      - 'tools/privacy-proof/**'
+      - 'frontend/src/features/privacy-proof/**'
+      - 'frontend/src/views/PrivacyProofView.vue'
+      - '.github/workflows/privacy-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test retention verifier against synthetic artifacts
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s tools/privacy-proof -v
+      - name: Validate overlay without starting services
+        env:
+          POSTGRES_PASSWORD: isolated-compose-validation-only
+        run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.magpie-privacy.yml config --quiet
+      - name: Generate isolated egress receipt
+        run: |
+          curl --fail --location --silent --show-error --max-time 90 \
+            https://github.com/yetone/magpie/releases/download/v0.1.6462/magpie-cli-linux-amd64 \
+            --output "${RUNNER_TEMP}/magpie"
+          chmod +x "${RUNNER_TEMP}/magpie"
+          python3 tools/privacy-proof/run_receipt.py "${RUNNER_TEMP}/magpie" --output privacy-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-privacy-receipt
+          path: privacy-receipt.json
+          retention-days: 14

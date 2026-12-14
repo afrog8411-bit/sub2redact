@@ -1,0 +1,33 @@
+{
+  "schema": "privacy-proof/receipt-v1",
+  "environment": "isolated_synthetic",
+  "run_at_utc": "2026-12-14T12:04:11.824278+00:00",
+  "software": {
+    "sub2api_commit": "71f828e3c88e839f2d401826d58f943fa3575d4d",
+    "magpie_version": "0.1.6462",
+    "image_digest": null,
+    "nonsecret_policy_digest": "b047aa632e1d88453f02cc5584e2fae570d482c5839b20265c97d2cfa46d1563",
+    "magpie_binary_sha256": "b670e0e983d0cc4a9769055c7b23d9eb7ac40b24b3c0b8e87edea39096f6a91c"
+  },
+  "egress": {
+    "status": "passed",
+    "observation_point": "loopback_mock_chat_completions",
+    "cases": [
+      "chat_json",
+      "chat_sse",
+      "responses_to_chat",
+      "messages_to_chat",
+      "tool_result_chat",
+      "explicit_block_no_egress"
+    ]
+  },
+  "retention": {
+    "status": "not_run",
+    "report": null
+  },
+  "live_deployment": {
+    "status": "unverified",
+    "checked_at_utc": null,
+    "observed_version": null
+  }
+}

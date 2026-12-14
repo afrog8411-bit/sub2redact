@@ -1,0 +1,6 @@
+{
+  "redact": true,
+  "redactPersonal": true,
+  "redactModel": false,
+  "redactModelOff": true
+}
