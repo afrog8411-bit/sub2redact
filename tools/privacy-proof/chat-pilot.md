@@ -35,3 +35,7 @@ POST `/chat/completions`、`/v1/chat/completions`、`/v1/messages`、`/responses
 ## 使用真实 Redis 复测
 
 设置 `PRIVACY_WSL_DISTRO` 为已有测试 WSL 发行版，`PRIVACY_REDIS_SERVER` 为该发行版中 Redis 可执行文件的绝对路径。同目录应提供 redis-cli。脚本仅启动回环临时实例，启用追加日志并保存未压缩快照。`PRIVACY_STACK_RECEIPT` 指定完整验单输出路径，全部断言通过且资源清理完毕后才写入。未设置 Redis 路径时使用 miniredis，页面不会将它计为完整 Redis 检查。公开页面展示先前已通过的独立验单，最终构建摘要另存于 [candidate-receipt.json](candidate-receipt.json)。
+
+## 附加试验
+
+整栈脚本会通过临时账号登录，验证两位用户的统计与 401 响应。可设置 `PRIVACY_ROLLBACK_EXE` 指向另一份本地受保护构建，以相同临时库验证回退和返回候选版本。`PRIVACY_SOAK_SECONDS=1800` 开启 30 分钟测试，默认每秒两条并发请求，`PRIVACY_SOAK_INTERVAL` 为每轮间隔秒数。测试中混合约 1、4、32、128 KiB 文本，检查回显与阻断，最后核对用量。测试脚本只连接自行创建的回环服务。生成的验单按运行区分，未启用某项时对应字段为 false 或 null。

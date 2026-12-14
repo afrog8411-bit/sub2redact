@@ -1,0 +1,87 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-14T19:14:50.454939+00:00",
+  "executable_sha256": "494362f71cab41936275d7fea530338e5c847801a4474983350b2728b4dda6d6",
+  "migrations": 307,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 45.07,
+    "forwarded": 1056,
+    "denied": 30,
+    "usage": 1056,
+    "concurrency": 2,
+    "interval": 0.08,
+    "memory": [
+      {
+        "current_mib": 63.39,
+        "peak_mib": 63.4
+      },
+      {
+        "current_mib": 84.44,
+        "peak_mib": 84.45
+      },
+      {
+        "current_mib": 86.89,
+        "peak_mib": 86.9
+      },
+      {
+        "current_mib": 87.45,
+        "peak_mib": 87.46
+      },
+      {
+        "current_mib": 87.46,
+        "peak_mib": 87.46
+      },
+      {
+        "current_mib": 87.61,
+        "peak_mib": 87.61
+      },
+      {
+        "current_mib": 87.69,
+        "peak_mib": 87.69
+      },
+      {
+        "current_mib": 87.78,
+        "peak_mib": 87.79
+      },
+      {
+        "current_mib": 87.8,
+        "peak_mib": 87.8
+      },
+      {
+        "current_mib": 87.8,
+        "peak_mib": 87.8
+      },
+      {
+        "current_mib": 87.8,
+        "peak_mib": 87.8
+      }
+    ],
+    "p95_ms": {
+      "1": 80.201,
+      "4": 80.972,
+      "32": 81.143,
+      "128": 96.211
+    }
+  },
+  "rollback": null
+}

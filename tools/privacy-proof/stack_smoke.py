@@ -107,8 +107,37 @@ def request(port, path, key=None, text=EMAIL, expected=200):
             client.request('GET', path)
         response = client.getresponse()
         data = response.read()
-        check(response.status == expected, f'{path} HTTP {response.status}')
+        if response.status != expected:
+            try:
+                code=json.loads(data).get('error',{}).get('type','unknown')
+            except (ValueError,AttributeError):
+                code='unparsed'
+            if not isinstance(code,str) or not re.fullmatch('[a-z_]{1,45}',code):
+                code='unknown'
+            raise RuntimeError(f'{path} HTTP {response.status} {code}')
         return json.loads(data)
+
+
+def verify_panel(port, sql):
+    # Only temporary users in the newly-created isolated PostgreSQL cluster.
+    password = secrets.token_hex(20)
+    sql(f"""CREATE EXTENSION IF NOT EXISTS pgcrypto;
+        UPDATE users SET password_hash=crypt('{password}',gen_salt('bf',10))
+        WHERE email IN ('user@example.invalid','second@example.invalid');""")
+    for user, counts in [('user',(6,5,1)),('second',(4,4,0))]:
+        with contextlib.closing(http.client.HTTPConnection(HOST,port,timeout=10)) as client:
+            client.request('POST','/api/v1/auth/login',json.dumps(dict(email=user+'@example.invalid',password=password)),{'Content-Type':'application/json'})
+            response = client.getresponse()
+            check(response.status==200, f'login failed {response.status}')
+            token=json.loads(response.read())['data']['access_token']
+            client.request('GET','/api/v1/privacy/summary',headers={'Authorization':'Bearer '+token})
+            response=client.getresponse()
+            check(response.status==200 and 'no-store' in response.getheader('Cache-Control',''),'summary unavailable')
+            stats=json.loads(response.read())['data']
+            check(tuple(stats[k] for k in ['checked','masked','blocked'])==counts,'wrong account summary')
+            check(len(stats['daily'])==7 and stats['protocols'][0]['protocol']=='chat','summary shape')
+    request(port,'/api/v1/privacy/summary',expected=401)
+    print('signed-in privacy summaries isolated, unauthenticated request rejected')
 
 
 def run(stack, tmp, binary):
@@ -132,7 +161,7 @@ def run(stack, tmp, binary):
     stack.callback(echo.shutdown)
     upstream = f'http://{HOST}:{echo.server_port}'
     password = secrets.token_hex(24)
-    cid = docker('run', '--pull=never', '-d', '--rm', '-p', '127.0.0.1::5432',
+    cid = docker('run', '--pull=never', '-d', '--rm', '--tmpfs','/var/lib/postgresql/data:rw,size=256m','-p', '127.0.0.1::5432',
                  '-e', 'POSTGRES_PASSWORD=' + password, 'pgvector/pgvector:pg16')
     check(re.fullmatch(r"[a-f0-9]{64}", cid), "invalid test container id")
     stack.callback(docker, 'rm', '-fv', cid)
@@ -162,19 +191,24 @@ def run(stack, tmp, binary):
                                fallback_file=prices.as_posix()))
     (tmp / 'config.yaml').write_text(json.dumps(config), encoding='utf8')
     env = dict(SystemRoot=os.environ['SystemRoot'], DATA_DIR=str(tmp), TEMP=str(tmp), TMP=str(tmp),
-               HTTP_PROXY=upstream, HTTPS_PROXY=upstream, NO_PROXY=HOST)
+               HTTP_PROXY=upstream, HTTPS_PROXY=upstream, NO_PROXY=HOST,
+               GOMAXPROCS="3", GOMEMLIMIT="1536MiB")
     log = stack.enter_context((tmp / 'app.log').open('wb'))
-    app = stack.enter_context(sp.Popen([binary], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
-    stack.callback(app.terminate)
-    for _ in range(100):
-        check(app.poll() is None, 'server exited')
-        try:
-            check(request(app_port, '/health') == {'status': 'ok'}, 'bad health')
-            break
-        except OSError:
-            time.sleep(.2)
-    else:
-        raise RuntimeError('health timeout')
+    def launch(program):
+        app = stack.enter_context(sp.Popen([program], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
+        stack.callback(app.terminate)
+        for _ in range(100):
+            check(app.poll() is None, 'server exited')
+            try:
+                check(request(app_port, '/health') == {'status': 'ok'}, 'bad health')
+                break
+            except OSError:
+                time.sleep(.2)
+        else:
+            raise RuntimeError('health timeout')
+        return app
+
+    app = launch(binary)
     applied = set(sql('select filename from schema_migrations').splitlines())
     expected = {f.name for f in (BACKEND / 'migrations').glob('*.sql')}
     check(applied == expected, f'migration mismatch {applied ^ expected}')
@@ -191,6 +225,11 @@ def run(stack, tmp, binary):
     INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{key}','smoke',g.id FROM users u,groups g
       WHERE u.email='user@example.invalid' AND g.name='smoke';
     COMMIT;""")
+    # Direct SQL fixtures bypass normal scheduler notifications. Restart the
+    # isolated app after seeding to load its account snapshot before traffic.
+    app.terminate()
+    app.wait(timeout=10)
+    app = launch(binary)
     reply = request(app_port, '/v1/chat/completions', key)
     check(len(echo.calls) == 1, 'expected one upstream request')
     _, raw, headers = echo.calls[0]
@@ -226,6 +265,7 @@ def run(stack, tmp, binary):
     check(stats=='10|9|1|2',f'bad aggregate counts {stats}')
     check(sql('select count(*),sum(input_tokens),sum(output_tokens),count(distinct user_id) from usage_logs')=='9|153|45|2','usage mismatch')
     print('two users: 9 masked, 1 denied, 9 usage rows, 153 input, 45 output')
+    verify_panel(app_port,sql)
     if os.getenv('PRIVACY_CLAUDE')=='1':
         third='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('claude','anthropic');
@@ -265,6 +305,35 @@ def run(stack, tmp, binary):
         time.sleep(.25)
     check(billed=='1','retry usage mismatch')
     print('503 retry: both attempts masked and one usage row')
+    rollback = None
+    if previous := os.environ.get('PRIVACY_ROLLBACK_EXE'):
+        previous = Path(previous).resolve(strict=True)
+        with previous.open('rb') as f:
+            prior_hash = hashlib.file_digest(f, 'sha256').hexdigest()
+        check(prior_hash != hashlib.file_digest(binary.open('rb'), 'sha256'), 'need two builds')
+        before = int(sql('select count(*) from usage_logs'))
+        for offset, program in enumerate([previous, binary], 1):
+            app.terminate()
+            app.wait(timeout=10)
+            app = launch(program)
+            count = len(echo.calls)
+            result = request(app_port, '/v1/chat/completions', second)
+            check(result['choices'][0]['message']['content'] == 'Echo '+EMAIL, 'rollback restore')
+            request(app_port, '/v1/chat/completions', key, 'API_KEY=sk-'+('Sample12'*5), 403)
+            check(len(echo.calls) == count+1 and marker.encode() not in echo.calls[-1][1], 'rollback privacy')
+            for _ in range(25):
+                rows = int(sql('select count(*) from usage_logs'))
+                if rows >= before+offset:
+                    break
+                time.sleep(.25)
+            check(rows == before+offset, 'rollback usage')
+            check(set(sql('select filename from schema_migrations').splitlines()) == applied, 'migration drift')
+        rollback = dict(previous_sha256=prior_hash, returns=2, usage_delta=rows-before)
+        print('rollback and return: same schema, masked echoes, credential blocks and retained usage')
+    soak = None
+    if seconds := int(os.getenv('PRIVACY_SOAK_SECONDS', '0')):
+        from stack_soak import measure
+        soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check)
     log.flush()
     logs = (tmp/'app.log').read_bytes()
     dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
@@ -290,7 +359,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                markers_absent=True)
+                panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':
