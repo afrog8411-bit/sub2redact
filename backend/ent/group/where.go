@@ -2215,6 +2215,16 @@ func FallbackGroupIDOnInvalidRequestNotNil() predicate.Group {
 	return predicate.Group(sql.FieldNotNull(FieldFallbackGroupIDOnInvalidRequest))
 }
 
+// ImageAccountIdsIsNil applies the IsNil predicate on the "image_account_ids" field.
+func ImageAccountIdsIsNil() predicate.Group {
+	return predicate.Group(sql.FieldIsNull(FieldImageAccountIds))
+}
+
+// ImageAccountIdsNotNil applies the NotNil predicate on the "image_account_ids" field.
+func ImageAccountIdsNotNil() predicate.Group {
+	return predicate.Group(sql.FieldNotNull(FieldImageAccountIds))
+}
+
 // ModelRoutingIsNil applies the IsNil predicate on the "model_routing" field.
 func ModelRoutingIsNil() predicate.Group {
 	return predicate.Group(sql.FieldIsNull(FieldModelRouting))

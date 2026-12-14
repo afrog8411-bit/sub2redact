@@ -1077,6 +1077,9 @@ export default {
       imagePricing: {
         title: 'Image Generation Pricing',
         description: 'Configure image generation access and base image prices. Leave empty to use default prices.',
+        dedicatedAccounts: 'Dedicated image accounts',
+        dedicatedHint: 'Only selected accounts handle image generation and edits. If none are available, the request fails. Other requests use the remaining accounts. Disabling image generation keeps this list. Clear it to restore default scheduling.',
+        searchFailed: 'Could not load group accounts. Search again.',
         allowImageGeneration: 'Allow image generation for this group',
         allowBatchImageGeneration: 'Allow batch image generation for this group',
         perImageBilling: 'Bill per generated image',

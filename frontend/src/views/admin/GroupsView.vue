@@ -2509,6 +2509,12 @@
               {{ t("admin.groups.imagePricing.perImageBilling") }}
             </label>
           </div>
+          <ImageAccountsField
+            v-if="editingGroup && editForm.platform === 'openai' && (editForm.allow_image_generation || editForm.image_account_ids.length)"
+            :key="editingGroup.id"
+            v-model="editForm.image_account_ids"
+            :group-id="editingGroup.id"
+          />
           <div
             v-if="editForm.image_rate_independent"
             class="mb-4"
@@ -4233,6 +4239,7 @@ import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipl
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
+import ImageAccountsField from "@/components/admin/group/ImageAccountsField.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
 import PricingEntryCard from "@/components/admin/channel/PricingEntryCard.vue";
 import type { PricingFormEntry } from "@/components/admin/channel/types";
@@ -5241,6 +5248,7 @@ const convertApiFormatToRoutingRules = async (
 };
 
 const editForm = reactive({
+  image_account_ids: [] as number[],
   name: "",
   description: "",
   i18n: {} as GroupI18n,
@@ -6030,6 +6038,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.force_openai_ultrafast = group.force_openai_ultrafast ?? false;
   editForm.free_openai_fast = group.free_openai_fast ?? false;
   editForm.model_pricing = groupPricingFromAPI(group.model_pricing);
+  editForm.image_account_ids = [...(group.image_account_ids ?? [])];
   editForm.allow_image_generation = group.allow_image_generation ?? false;
   editForm.allow_batch_image_generation =
     group.allow_batch_image_generation ?? false;

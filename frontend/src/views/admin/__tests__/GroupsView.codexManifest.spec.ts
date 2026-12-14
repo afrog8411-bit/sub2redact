@@ -4,6 +4,7 @@ import { createPinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminGroup, CodexModelsManifestConfig } from "@/types";
+import { adminAPI } from "@/api/admin";
 import GroupsView from "@/views/admin/GroupsView.vue";
 
 const {
@@ -221,7 +222,7 @@ const mountView = () =>
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
-        ReasoningEffortPolicyFields: true,
+        ReasoningEffortPolicyFields: { template: "<div />", methods: { validate: () => true, resetValidation: () => undefined } },
         CodexManifestAccountsField: CodexManifestAccountsFieldStub,
         PricingEntryCard: true,
         VueDraggable: true,
@@ -249,6 +250,24 @@ describe("GroupsView Codex manifest binding", () => {
     getUsageSummary.mockResolvedValue([]);
     getCapacitySummary.mockResolvedValue([]);
     getLiveCapability.mockResolvedValue({ supported: false });
+  });
+
+  it("loads, replaces and saves image accounts within the selected group", async () => {
+    listGroups.mockResolvedValueOnce({ items: [{ ...sourceGroup, allow_image_generation: true, image_account_ids: [17] }], total: 1, pages: 1 });
+    vi.mocked(adminAPI.accounts.list).mockResolvedValue({ items: [{ id: 22, name: "image-b" }], total: 1, pages: 1, page: 1, page_size: 20 } as Awaited<ReturnType<typeof adminAPI.accounts.list>>);
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll("button").find(b => b.text().includes("common.edit"))!.trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="image-remove-17"]').trigger("click");
+    await wrapper.get('[data-testid="image-account-search"]').trigger("focus");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="image-add-22"]').exists()).toBe(true));
+    expect(adminAPI.accounts.list).toHaveBeenCalledWith(1, 20, expect.objectContaining({ group: "42", platform: "openai" }), expect.anything());
+    await wrapper.get('[data-testid="image-add-22"]').trigger("click");
+    await wrapper.get("#edit-group-form").trigger("submit");
+    await flushPromises();
+    expect(adminAPI.groups.update).toHaveBeenCalledWith(42, expect.objectContaining({ image_account_ids: [22] }));
+    wrapper.unmount();
   });
 
   it("preserves consecutive child updates on the reactive edit config", async () => {

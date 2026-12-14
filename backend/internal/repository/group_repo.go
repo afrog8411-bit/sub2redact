@@ -162,6 +162,9 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 	}
 
 	// 设置模型路由配置
+	if len(groupIn.ImageAccountIDs) > 0 {
+		builder = builder.SetImageAccountIds(groupIn.ImageAccountIDs)
+	}
 	if groupIn.ModelRouting != nil {
 		builder = builder.SetModelRouting(groupIn.ModelRouting)
 	}
@@ -429,6 +432,11 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 		builder = builder.ClearFallbackGroupIDOnInvalidRequest()
 	}
 
+	if len(groupIn.ImageAccountIDs) > 0 {
+		builder = builder.SetImageAccountIds(groupIn.ImageAccountIDs)
+	} else {
+		builder = builder.ClearImageAccountIds()
+	}
 	// 处理 ModelRouting：nil 时清除，否则设置
 	if groupIn.ModelRouting != nil {
 		builder = builder.SetModelRouting(groupIn.ModelRouting)

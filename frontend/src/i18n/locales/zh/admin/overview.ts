@@ -1074,6 +1074,9 @@ export default {
       imagePricing: {
         title: '图片生成计费',
         description: '配置图片生成能力和图片基础单价，留空则使用默认价格',
+        dedicatedAccounts: '生图专用账号',
+        dedicatedHint: '生图和改图只用所选账号，全部不可用时返回错误。普通请求只用其余账号。关闭生图仍会保留名单，清空名单可恢复默认调度。',
+        searchFailed: '加载组内账号失败，请重新搜索。',
         allowImageGeneration: '允许当前分组生图',
         allowBatchImageGeneration: '允许当前分组批量生图',
         perImageBilling: '按张计费',

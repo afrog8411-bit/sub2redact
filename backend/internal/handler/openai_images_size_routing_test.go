@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -161,4 +162,38 @@ func TestOpenAIGatewayHandlerResponses_TextRequestIgnoresImageSizeTiers(t *testi
 
 	require.NotEmpty(t, upstream.calls())
 	require.Equal(t, int64(1), upstream.calls()[0])
+}
+
+func TestGroupDedicatedImagesHTTP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, path, body string
+		want             []int64
+	}{
+		{"retry", "/v1/images/generations", `{"model":"gpt-image-1","size":"1536x1024","prompt":"draw"}`, []int64{2, 3}},
+		{"direct", "/v1/images/generations", `{"model":"gpt-image-2","prompt":"draw"}`, []int64{2}},
+		{"edit", "/v1/images/edits", `{"model":"gpt-image-2","prompt":"edit","images":[{"image_url":"https://example.com/input.png"}]}`, []int64{2}},
+		{"tool", "/v1/responses", `{"model":"gpt-5.4","input":"draw","tools":[{"type":"image_generation"}]}`, []int64{2}},
+		{"text", "/v1/responses", `{"model":"gpt-5.4","input":"hello"}`, []int64{1}},
+		{"passive", "/v1/responses", `{"model":"gpt-5.4","input":"hello","tools":[{"type":"namespace","name":"image_gen"}],"tool_choice":"auto"}`, []int64{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &openAIImagesFailoverHTTPUpstream{}
+			h := newOpenAIImagesSizeRoutingTestHandler(t, []service.Account{newOpenAIImagesSizeRoutingAccount(1), newOpenAIImagesSizeRoutingAccount(2), newOpenAIImagesSizeRoutingAccount(3)}, upstream)
+			g := &service.Group{ID: 3144, Platform: service.PlatformOpenAI, Status: service.StatusActive, Hydrated: true, AllowImageGeneration: true, ImageAccountIDs: []int64{2, 3}}
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = req.WithContext(context.WithValue(req.Context(), ctxkey.Group, g))
+			c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{ID: 99, GroupID: &g.ID, Group: g, User: &service.User{ID: 100}})
+			c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100})
+			if tc.path == "/v1/responses" {
+				h.Responses(c)
+			} else {
+				h.Images(c)
+			}
+			require.ElementsMatch(t, tc.want, upstream.calls(), rec.Body.String())
+		})
+	}
 }

@@ -642,6 +642,12 @@ func (_c *GroupCreate) SetNillableFallbackGroupIDOnInvalidRequest(v *int64) *Gro
 	return _c
 }
 
+// SetImageAccountIds sets the "image_account_ids" field.
+func (_c *GroupCreate) SetImageAccountIds(v []int64) *GroupCreate {
+	_c.mutation.SetImageAccountIds(v)
+	return _c
+}
+
 // SetModelRouting sets the "model_routing" field.
 func (_c *GroupCreate) SetModelRouting(v map[string][]int64) *GroupCreate {
 	_c.mutation.SetModelRouting(v)
@@ -1684,6 +1690,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 		_spec.SetField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64, value)
 		_node.FallbackGroupIDOnInvalidRequest = &value
 	}
+	if value, ok := _c.mutation.ImageAccountIds(); ok {
+		_spec.SetField(group.FieldImageAccountIds, field.TypeJSON, value)
+		_node.ImageAccountIds = value
+	}
 	if value, ok := _c.mutation.ModelRouting(); ok {
 		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)
 		_node.ModelRouting = value
@@ -2715,6 +2725,24 @@ func (u *GroupUpsert) AddFallbackGroupIDOnInvalidRequest(v int64) *GroupUpsert {
 // ClearFallbackGroupIDOnInvalidRequest clears the value of the "fallback_group_id_on_invalid_request" field.
 func (u *GroupUpsert) ClearFallbackGroupIDOnInvalidRequest() *GroupUpsert {
 	u.SetNull(group.FieldFallbackGroupIDOnInvalidRequest)
+	return u
+}
+
+// SetImageAccountIds sets the "image_account_ids" field.
+func (u *GroupUpsert) SetImageAccountIds(v []int64) *GroupUpsert {
+	u.Set(group.FieldImageAccountIds, v)
+	return u
+}
+
+// UpdateImageAccountIds sets the "image_account_ids" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateImageAccountIds() *GroupUpsert {
+	u.SetExcluded(group.FieldImageAccountIds)
+	return u
+}
+
+// ClearImageAccountIds clears the value of the "image_account_ids" field.
+func (u *GroupUpsert) ClearImageAccountIds() *GroupUpsert {
+	u.SetNull(group.FieldImageAccountIds)
 	return u
 }
 
@@ -3986,6 +4014,27 @@ func (u *GroupUpsertOne) UpdateFallbackGroupIDOnInvalidRequest() *GroupUpsertOne
 func (u *GroupUpsertOne) ClearFallbackGroupIDOnInvalidRequest() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.ClearFallbackGroupIDOnInvalidRequest()
+	})
+}
+
+// SetImageAccountIds sets the "image_account_ids" field.
+func (u *GroupUpsertOne) SetImageAccountIds(v []int64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetImageAccountIds(v)
+	})
+}
+
+// UpdateImageAccountIds sets the "image_account_ids" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateImageAccountIds() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateImageAccountIds()
+	})
+}
+
+// ClearImageAccountIds clears the value of the "image_account_ids" field.
+func (u *GroupUpsertOne) ClearImageAccountIds() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.ClearImageAccountIds()
 	})
 }
 
@@ -5474,6 +5523,27 @@ func (u *GroupUpsertBulk) UpdateFallbackGroupIDOnInvalidRequest() *GroupUpsertBu
 func (u *GroupUpsertBulk) ClearFallbackGroupIDOnInvalidRequest() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.ClearFallbackGroupIDOnInvalidRequest()
+	})
+}
+
+// SetImageAccountIds sets the "image_account_ids" field.
+func (u *GroupUpsertBulk) SetImageAccountIds(v []int64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetImageAccountIds(v)
+	})
+}
+
+// UpdateImageAccountIds sets the "image_account_ids" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateImageAccountIds() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateImageAccountIds()
+	})
+}
+
+// ClearImageAccountIds clears the value of the "image_account_ids" field.
+func (u *GroupUpsertBulk) ClearImageAccountIds() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.ClearImageAccountIds()
 	})
 }
 

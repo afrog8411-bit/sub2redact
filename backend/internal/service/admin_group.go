@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -997,7 +998,16 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	group.FallbackGroupIDOnInvalidRequest = fallbackOnInvalidRequest
 
-	// 模型路由配置
+	// 不改名单时允许保留暂时不可用的账号，不自动放开生图请求。
+	if group.Platform != PlatformOpenAI {
+		group.ImageAccountIDs = nil
+	} else if input.ImageAccountIDs != nil && !slices.Equal(input.ImageAccountIDs, group.ImageAccountIDs) {
+		ids, err := s.validateImageAccounts(ctx, id, input.ImageAccountIDs)
+		if err != nil {
+			return nil, err
+		}
+		group.ImageAccountIDs = ids
+	}
 	if input.ModelRouting != nil {
 		group.ModelRouting = input.ModelRouting
 	}
