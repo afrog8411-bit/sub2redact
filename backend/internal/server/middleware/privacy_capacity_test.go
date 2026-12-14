@@ -2,17 +2,20 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,8 +106,15 @@ func measurePrivacyHTTP(t *testing.T, engine *privacy.Engine, kib, workers int, 
 	client := server.Client()
 	client.Timeout = 15 * time.Second
 	client.Transport.(*http.Transport).MaxIdleConnsPerHost = workers
-	post := func(body, turn string) error {
-		res, err := client.Post(server.URL+path, "application/json", strings.NewReader(body))
+	post := func(body, turn string, started time.Time, first *time.Duration) error {
+		*first = -1 // A callback within one clock tick can measure zero.
+		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { *first = time.Since(started) }}
+		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), http.MethodPost, server.URL+path, strings.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
 		if err != nil {
 			return err
 		}
@@ -118,10 +128,12 @@ func measurePrivacyHTTP(t *testing.T, engine *privacy.Engine, kib, workers int, 
 		}
 		return nil
 	}
-	if err := post(capacityFixture(kib, workers, 0, warm)); err != nil {
+	warmBody, warmTurn := capacityFixture(kib, workers, 0, warm)
+	if err := post(warmBody, warmTurn, time.Now(), new(time.Duration)); err != nil {
 		t.Fatal(err)
 	}
-	const samples = 40
+	const samples = 104
+	var first [samples]time.Duration
 	var bodies, turns [samples]string
 	var latency [samples]time.Duration
 	for i := range bodies {
@@ -136,7 +148,7 @@ func measurePrivacyHTTP(t *testing.T, engine *privacy.Engine, kib, workers int, 
 		wg.Go(func() {
 			for i := worker; i < samples; i += workers {
 				now := time.Now()
-				if err := post(bodies[i], turns[i]); err != nil {
+				if err := post(bodies[i], turns[i], now, &first[i]); err != nil {
 					t.Error(err)
 					return
 				}
@@ -150,6 +162,99 @@ func measurePrivacyHTTP(t *testing.T, engine *privacy.Engine, kib, workers int, 
 	if t.Failed() {
 		return
 	}
+	zero := 0
+	for i, d := range first {
+		if d < 0 || d > latency[i] {
+			t.Fatalf("sample %d first byte %v, total %v", i, d, latency[i])
+		}
+		if d == 0 {
+			zero++
+		}
+	}
 	slices.Sort(latency[:])
-	t.Logf("%s n=%d p95=%.3fms req/s=%.1f alloc=%.1fKiB/req endHeap=%.1fMiB", t.Name(), samples, float64(latency[(samples*95+99)/100-1])/1e6, samples/elapsed.Seconds(), float64(after.TotalAlloc-before.TotalAlloc)/samples/1024, float64(after.HeapAlloc)/(1<<20))
+	slices.Sort(first[:])
+	pct := func(v []time.Duration, q int) float64 { return float64(v[(len(v)*q+99)/100-1]) / 1e6 }
+	t.Logf("%s n=%d p50=%.3fms p95=%.3fms p99=%.3fms first50=%.3fms first95=%.3fms first99=%.3fms req/s=%.1f alloc=%.1fKiB/req endHeap=%.1fMiB zeroTicks=%d", t.Name(), samples, pct(latency[:], 50), pct(latency[:], 95), pct(latency[:], 99), pct(first[:], 50), pct(first[:], 95), pct(first[:], 99), samples/elapsed.Seconds(), float64(after.TotalAlloc-before.TotalAlloc)/samples/1024, float64(after.HeapAlloc)/(1<<20), zero)
+}
+
+// Exercise the real model limiter and the last text field over loopback HTTP.
+func TestPrivacyModelBurst(t *testing.T) {
+	dir := os.Getenv("ASTRLINK_TEST_DIR")
+	if dir == "" {
+		t.Skip("requires pinned INT8 model")
+	}
+	detect, err := privacy.LoadModel(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(PrivacyResponse(), PrivacyWithEngine(privacy.NewEngine(detect)))
+	const path = "/v1/chat/completions"
+	var calls atomic.Int32
+	router.POST(path, func(c *gin.Context) {
+		calls.Add(1)
+		b, e := io.ReadAll(c.Request.Body)
+		turn := gjson.GetBytes(b, "messages.1.content").String()
+		if e != nil || bytes.Contains(b, []byte(capacityDomain)) || !strings.Contains(turn, "[[SR:") {
+			c.AbortWithStatus(500)
+			return
+		}
+		c.JSON(200, gin.H{"choices": []gin.H{{"message": gin.H{"content": turn}}}})
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 30 * time.Second
+	post := func(kib, i int) int {
+		body, turn := capacityFixture(kib, 4, i, false)
+		res, e := client.Post(server.URL+path, "application/json", strings.NewReader(body))
+		if e != nil {
+			t.Error(e)
+			return 0
+		}
+		defer res.Body.Close()
+		b, e := io.ReadAll(res.Body)
+		if e != nil {
+			t.Error(e)
+			return 0
+		}
+		switch res.StatusCode {
+		case 200:
+			if gjson.GetBytes(b, "choices.0.message.content").String() != turn {
+				t.Error("wrong restored tail")
+			}
+		case 503:
+			if gjson.GetBytes(b, "error.type").String() != "privacy_unavailable" {
+				t.Error("unexpected rejection")
+			}
+		default:
+			t.Errorf("status %d", res.StatusCode)
+		}
+		return res.StatusCode
+	}
+	if post(32, 0) != 503 || calls.Load() != 0 {
+		t.Fatal("oversize request reached handler")
+	}
+	start := make(chan struct{})
+	results := make(chan int, 4)
+	for i := range 4 {
+		go func() { <-start; results <- post(4, i+1) }()
+	}
+	close(start)
+	successes, denied := 0, 0
+	for range 4 {
+		switch <-results {
+		case 200:
+			successes++
+		case 503:
+			denied++
+		}
+	}
+	t.Logf("successes=%d denied=%d forwarded=%d", successes, denied, calls.Load())
+	if successes == 0 || denied == 0 || successes+denied != 4 || int(calls.Load()) != successes {
+		t.Fatal("unexpected overload accounting")
+	}
+	if post(1, 5) != 200 || int(calls.Load()) != successes+1 {
+		t.Fatal("model did not recover")
+	}
 }
