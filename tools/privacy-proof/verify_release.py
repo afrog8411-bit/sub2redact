@@ -38,7 +38,7 @@ def verify(candidate, previous, functional, duration):
         for flag in ('markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
             require(record[flag] is True, flag)
     require(full['migrations'] == long['migrations'] >= 310, 'schema drift')
-    for flag in ('codex_goal', 'claude_read', 'codex_sse', 'claude_sse', 'enhanced_available'):
+    for flag in ('codex_goal', 'claude_read', 'claude_edit', 'codex_sse', 'claude_sse', 'enhanced_available'):
         require(full[flag] is True, flag)
     require(full['rollback'] == dict(previous_sha256=prior, returns=2, usage_delta=6,
             enhanced_version=1, scoped_words=True, stale_write_status=409,

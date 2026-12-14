@@ -85,15 +85,28 @@ class Echo(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Type','text/event-stream')
             self.end_headers()
             path = getattr(self.server, 'read_path', None)
+            turn = getattr(self.server, 'tool_turn', 0)
             if path and b'tool_result' in raw:
                 blocks = json.loads(raw)['messages'][-1]['content']
                 results = [b for b in blocks if b.get('type') == 'tool_result' and
-                           b.get('tool_use_id') == 'toolu_fixture' and not b.get('is_error')]
-                check(len(results) == 1 and 'fixture-data' in json.dumps(results), 'missing Read output')
-                tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(results))
-                check(tokens and b'file-contact' not in raw, 'unmasked Read output')
-                self.server.read_path = path = None
-            for event in claude_probe.events(path):
+                           b.get('tool_use_id') == f'toolu_fixture{turn}' and not b.get('is_error')]
+                check(b'file-contact' not in raw, 'unmasked result')
+                if len(results) != 1:
+                    reasons = [k for k in ('permission','denied','unchanged','not modified','already','error','not found','invalid','read','edit','same','failed') if k in json.dumps(blocks).lower()]
+                    print('tool failure', turn, reasons, flush=True)
+                    for event in claude_probe.events():
+                        self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                    return
+                if turn != 1:
+                    label = 'fixture-data' if turn == 0 else 'updated-data'
+                    check(label in json.dumps(results), 'missing Read output')
+                    tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(results))
+                    check(tokens, 'missing masked email')
+                turn += 1
+                self.server.tool_turn = turn
+                if not self.server.edit_probe or turn == 3:
+                    self.server.read_path = path = None
+            for event in claude_probe.events(path, turn):
                 if event['type']=='content_block_delta' and not path:
                     event['delta']['text']=tokens[-1]
                 self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
@@ -512,6 +525,23 @@ def run(stack, tmp, binary):
             time.sleep(.25)
         check(rows == '3', 'unexpected Claude usage row count')
         print('Claude Code: real Read result masked and restored, three calls billed')
+        root = tmp/'edit-probe'
+        root.mkdir()
+        before = len(echo.calls)
+        ok = claude_probe.run(root, echo, app_port, third, read=True, edit=True)
+        check(ok and echo.read_path is None and echo.tool_turn == 3 and len(echo.calls)==before+4,
+              f'Claude edit failed, upstream count={len(echo.calls)-before}')
+        for _, wire, headers in echo.calls[before:]:
+            frame = json.dumps(json.loads(wire)) + headers
+            check(all(term not in frame for term in ('file-contact', 'probe@outlook.com', third)),
+                  'unexpected plaintext in edit workflow')
+        for _ in range(25):
+            rows = sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='claude')")
+            if rows == '7':
+                break
+            time.sleep(.25)
+        check(rows == '7', 'edit billing')
+        print('Claude Code: Read, Edit, Read verified')
     if exe:=os.getenv('PRIVACY_CODEX_EXE'):
         fourth='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('codex','openai');
@@ -621,7 +651,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,prefix=prefix,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
+                claude_edit=os.getenv('PRIVACY_CLAUDE')=='1',codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,prefix=prefix,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':

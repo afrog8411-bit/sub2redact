@@ -20,16 +20,19 @@ REPLY = 'local-probe-ok'
 KEY = 'dummy-loopback-only'
 
 
-def events(read_path=None):
+def events(read_path=None, turn=0):
     message = dict(type='message', id='msg_test', model=MODEL, role='assistant',
                    content=[], stop_reason=None, stop_sequence=None,
                    usage=dict(input_tokens=10, output_tokens=1))
     yield dict(type='message_start', message=message)
     if read_path:
         yield dict(type='content_block_start', index=0, content_block=dict(
-            type='tool_use', id='toolu_fixture', name='Read', input={}))
+            type='tool_use', id=f'toolu_fixture{turn}', name='Edit' if turn == 1 else 'Read', input={}))
+        arguments = {'file_path': str(read_path)}
+        if turn == 1:
+            arguments.update(old_string='fixture-data', new_string='updated-data')
         yield dict(type='content_block_delta', index=0, delta=dict(
-            type='input_json_delta', partial_json=json.dumps({'file_path':str(read_path)})))
+            type='input_json_delta', partial_json=json.dumps(arguments)))
     else:
         yield dict(type='content_block_start', index=0, content_block=dict(type='text', text=''))
         yield dict(type='content_block_delta', index=0, delta=dict(type='text_delta', text=REPLY))
@@ -75,7 +78,7 @@ class Mock(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
 
 
-def run(root, server, gateway_port=None, gateway_key=None, read=False):
+def run(root, server, gateway_port=None, gateway_key=None, read=False, edit=False):
     exe = shutil.which('claude.exe')
     if os.name != 'nt' or not exe:
         raise SystemExit('Requires Windows native claude.exe')
@@ -101,11 +104,17 @@ def run(root, server, gateway_port=None, gateway_key=None, read=False):
         raise SystemExit('Unknown CLI version')
     tools = ['--tools', '']
     if read:
-        server.read_path = root/'work'/'contact.txt'
+        server.edit_probe = edit
+        server.tool_turn = 0
+        server.read_path = (root/'work'/'contact.txt').resolve()
         server.read_path.write_text('fixture-data file-contact@outlook.com', encoding='utf8')
         tools = ['--tools', 'Read', '--allowedTools', 'Read', '--max-turns', '2']
+        if edit:
+            tools = ['--tools', 'Read', 'Edit', '--allowedTools', 'Read', 'Edit', '--permission-mode', 'acceptEdits', '--max-turns', '4']
     result = invoke('--bare', '--no-session-persistence', '--strict-mcp-config',
                     '--setting-sources', '', *tools, '--model', MODEL, '-p', PROMPT)
+    if edit and (root/'work'/'contact.txt').read_text(encoding='utf8') != 'updated-data file-contact@outlook.com':
+        return False
     if gateway_port:
         return result.returncode == 0 and result.stdout.strip() == (b'file-contact@outlook.com' if read else b'probe@outlook.com')
     ok = result.returncode == 0 and result.stdout.strip() == REPLY.encode()
