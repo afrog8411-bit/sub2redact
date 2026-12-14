@@ -1,6 +1,11 @@
 """Opt-in bounded mixed-load test for the disposable Windows gateway only."""
 import ctypes
+import http.client
+import threading
+import contextlib
 import math
+import socket
+import struct
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +26,75 @@ def sample(app):
     return dict(current_mib=round(mem.working / 2**20, 2), peak_mib=round(mem.peak / 2**20, 2))
 
 
-def measure(seconds, app, port, keys, sql, echo, request, check):
+def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_port):
+    stopped = threading.Event()
+    control = {'samples': 0, 'errors': 0, 'max_interval_ms': 0, 'max_echo_ms': 0}
+    def monitor():
+        last = time.monotonic()
+        while not stopped.wait(.5):
+            now = time.monotonic()
+            gap = round((now-last)*1000,2)
+            last = now
+            control['max_interval_ms'] = max(gap,control['max_interval_ms'])
+            try:
+                with contextlib.closing(http.client.HTTPConnection('127.0.0.1',echo.server_port,timeout=2)) as client:
+                    client.request('GET','/fixture-health')
+                    resp = client.getresponse()
+                    resp.read()
+                    check(resp.status==204,'loopback control failed')
+                latency = round((time.monotonic()-now)*1000,2)
+                control['max_echo_ms'] = max(latency,control['max_echo_ms'])
+                control['samples'] += 1
+                if gap>2000 or latency>1000:
+                    print('control gap_ms',gap,'echo_ms',latency,flush=True)
+            except Exception as err:
+                control['errors'] += 1
+                print('control error',type(err).__name__,flush=True)
+    def probe(label):
+        report = control[label] = dict(samples=0, errors=0, max_ms=0)
+        while not stopped.wait(2):
+            begin = time.monotonic()
+            try:
+                if label == 'gateway':
+                    with contextlib.closing(http.client.HTTPConnection('127.0.0.1', port, timeout=2)) as client:
+                        client.request('GET', '/health')
+                        resp = client.getresponse()
+                        resp.read()
+                        check(resp.status == 200,'health')
+                else:
+                    target = redis_port if label == 'redis' else pg_port
+                    with socket.create_connection(('127.0.0.1', target), timeout=2) as conn:
+                        if label == 'redis':
+                            conn.sendall(b'PING\r\n')
+                            check(conn.makefile('rb').readline() == b'+PONG\r\n','redis ping')
+                        else:
+                            # Startup negotiation only. No query or authentication data.
+                            conn.sendall(struct.pack('!II', 8, 80877103))
+                            check(conn.recv(1) in (b'S',b'N'),'pg negotiation')
+                elapsed=round((time.monotonic()-begin)*1000,2)
+                report['samples']+=1
+                report['max_ms']=max(report['max_ms'],elapsed)
+                if elapsed>500:
+                    print('slow control',label,elapsed,flush=True)
+            except Exception as error:
+                report['errors']+=1
+                print('control failed',label,type(error).__name__,flush=True)
+    monitors = [threading.Thread(target=monitor,daemon=True)]
+    monitors += [threading.Thread(target=probe,args=(label,),daemon=True) for label in ('gateway','redis','postgres')]
+    for thread in monitors:
+        thread.start()
+    try:
+        result = run_workload(seconds,app,port,keys,sql,echo,request,check)
+    finally:
+        stopped.set()
+        for thread in monitors:
+            thread.join(4)
+        print('loopback control',control,flush=True)
+    result['control'] = control
+    return result
+
+
+def run_workload(seconds, app, port, keys, sql, echo, request, check):
     check(0 < seconds <= 3600, 'invalid soak duration')
     def usage():
         return int(sql("select count(*) from usage_logs where api_key_id in (select id from api_keys where name in ('smoke','second'))"))

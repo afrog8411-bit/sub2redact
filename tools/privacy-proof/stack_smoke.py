@@ -40,6 +40,10 @@ class Echo(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.send_response(204 if self.path == '/fixture-health' else 404)
+        self.end_headers()
+
     def do_POST(self):
         raw = self.rfile.read(int(self.headers['Content-Length']))
         self.server.calls.append((self.path, raw, str(self.headers)))
@@ -84,11 +88,19 @@ class Echo(http.server.BaseHTTPRequestHandler):
             return
         if self.path != '/v1/chat/completions':
             return self.send_error(404)
-        text = json.loads(raw)['messages'][-1]['content']
+        messages = json.loads(raw)['messages']
+        text = messages[-1]['content']
         result = dict(id='chatcmpl-smoke', object='chat.completion', model=MODEL,
                       created=int(time.time()), choices=[dict(index=0, finish_reason='stop',
                       message=dict(role='assistant', content=text))],
                       usage=dict(prompt_tokens=17, completion_tokens=5, total_tokens=22))
+        if text.startswith('Tool replay '):
+            token = text.removeprefix('Tool replay ')
+            if not re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]', token):
+                return self.send_error(422)
+            fn = dict(name='fixture_lookup', arguments=json.dumps({'email':token}))
+            result['choices'][0].update(finish_reason='tool_calls',message=dict(role='assistant',content=None,
+                tool_calls=[dict(id='call_synthetic',type='function',function=fn)]))
         body = json.dumps(result).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -97,10 +109,10 @@ class Echo(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def request(port, path, key=None, text=EMAIL, expected=200):
+def request(port, path, key=None, text=EMAIL, expected=200, payload=None):
     with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=10)) as client:
         if key:
-            body = dict(model=MODEL, messages=[dict(role='user', content='Echo ' + text)])
+            body = payload or dict(model=MODEL, messages=[dict(role='user', content='Echo ' + text)])
             client.request('POST', path, json.dumps(body), {'Content-Type': 'application/json',
                                                            'Authorization': 'Bearer ' + key})
         else:
@@ -116,6 +128,25 @@ def request(port, path, key=None, text=EMAIL, expected=200):
                 code='unknown'
             raise RuntimeError(f'{path} HTTP {response.status} {code}')
         return json.loads(data)
+
+
+def verify_tool_replay(port, key, other, echo):
+    path = '/v1/chat/completions'
+    history = [dict(role='user', content='Tool replay '+EMAIL)]
+    body = dict(model=MODEL, messages=history, tools=[dict(type='function',function=dict(
+        name='fixture_lookup',parameters=dict(type='object',properties=dict(email=dict(type='string')))))])
+    before = len(echo.calls)
+    first = request(port,path,key,payload=body)['choices'][0]['message']
+    fn = first['tool_calls'][0]['function']
+    token = json.loads(fn['arguments'])['email']
+    check(token.startswith('[[SR:') and EMAIL not in fn['arguments'],'unexpected tool argument')
+    history.extend([first, dict(role='tool',tool_call_id='call_synthetic',content='Result '+EMAIL)])
+    request(port,path,other,expected=422,payload=body)
+    second = request(port,path,key,payload=body)['choices'][0]['message']['content']
+    check(second=='Result '+EMAIL and len(echo.calls)==before+2,'tool history isolation')
+    outbound = json.dumps(json.loads(echo.calls[-1][1]))
+    check(EMAIL not in outbound and outbound.count(token)==3,'tool history egress')
+    print('two-turn tool history: current scope restored, unrelated key rejected before forwarding')
 
 
 def verify_panel(port, sql):
@@ -161,10 +192,18 @@ def run(stack, tmp, binary):
     stack.callback(echo.shutdown)
     upstream = f'http://{HOST}:{echo.server_port}'
     password = secrets.token_hex(24)
-    cid = docker('run', '--pull=never', '-d', '--rm', '--tmpfs','/var/lib/postgresql/data:rw,size=256m','-p', '127.0.0.1::5432',
+    label = 'sub2redact.smoke=' + secrets.token_hex(16)
+    def cleanup_db():
+        ids = docker('ps','-aq','--no-trunc','--filter','label='+label).splitlines()
+        for container in ids:
+            check(re.fullmatch('[a-f0-9]{64}',container), 'invalid test container id')
+            docker('rm','-fv',container)
+    stack.callback(cleanup_db)
+    cid = docker('create', '--pull=never', '--label', label, '--tmpfs',
+                 '/var/lib/postgresql/data:rw,size=256m','-p', '127.0.0.1::5432',
                  '-e', 'POSTGRES_PASSWORD=' + password, 'pgvector/pgvector:pg16')
     check(re.fullmatch(r"[a-f0-9]{64}", cid), "invalid test container id")
-    stack.callback(docker, 'rm', '-fv', cid)
+    docker('start',cid)
     host, port = docker('port', cid, '5432/tcp').split(':')
     check(host == HOST, 'PostgreSQL is not loopback-only')
 
@@ -285,6 +324,7 @@ def run(stack, tmp, binary):
         ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
         check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
         print('Codex: real gateway, SSE reply restored')
+    verify_tool_replay(app_port,key,second,echo)
     retry_key = 'sk-' + secrets.token_hex(20)
     sql(f"""INSERT INTO groups(name,platform) VALUES ('retry','openai');
     INSERT INTO accounts(name,platform,type,credentials,extra)
@@ -333,7 +373,7 @@ def run(stack, tmp, binary):
     soak = None
     if seconds := int(os.getenv('PRIVACY_SOAK_SECONDS', '0')):
         from stack_soak import measure
-        soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check)
+        soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check, redis_port, int(port))
     log.flush()
     logs = (tmp/'app.log').read_bytes()
     dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
@@ -359,7 +399,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
+                tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':

@@ -2,10 +2,12 @@ package privacy
 
 import (
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -200,4 +202,56 @@ data: {"type":"content_block_stop","index":0}
 		require.NoError(t, w.Finish())
 		require.Equal(t, tc.wire, r.Body.String())
 	}
+}
+
+// A completed JSON response must be readable even while the caller is
+// still performing usage accounting. A fragmented response must stay intact.
+func TestPrivacyCompleteJSONBeforeHandlerReturns(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		w, r := replyWriter("application/json")
+		body := fmt.Sprintf(`{"choices":[{"message":{"content":"%s"}}]}`, replyTag)
+		if split {
+			_, err := w.WriteString(body[:15])
+			require.NoError(t, err)
+			require.Empty(t, r.Body.String())
+			body = body[15:]
+		}
+		_, err := w.WriteString(body)
+		require.NoError(t, err)
+		require.Equal(t, replyValue, gjson.Get(r.Body.String(), "choices.0.message.content").Str)
+		require.True(t, r.Flushed)
+		before := r.Body.String()
+		require.NoError(t, w.Finish())
+		require.Equal(t, before, r.Body.String())
+	}
+}
+
+func TestPrivacyJSONOverHTTPBeforeCleanup(t *testing.T) {
+	release := make(chan struct{})
+	router := gin.New()
+	router.GET("/", func(c *gin.Context) {
+		w := NewWriter(c.Writer)
+		w.Bind(&Exchange{values: map[string]string{replyTag: replyValue}})
+		defer w.Finish()
+		w.Header().Set("Content-Type", "application/json")
+		for _, fragment := range []string{`{"choices":[{"message":{"content":"`, replyTag, `"}}]}`} {
+			if _, err := w.WriteString(fragment); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		<-release
+	})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	defer close(release)
+	cli := srv.Client()
+	cli.Timeout = 3 * time.Second
+	resp, err := cli.Get(srv.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(data)), resp.ContentLength)
+	require.Equal(t, replyValue, gjson.GetBytes(data, "choices.0.message.content").Str)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,9 +17,12 @@ import (
 // content back into the handler's input slices or any shared capture buffer.
 type Writer struct {
 	gin.ResponseWriter
-	x     *Exchange
-	buf   []byte
-	tails map[int64]string
+	x               *Exchange
+	buf             []byte
+	tails           map[int64]string
+	jsonDone        bool
+	depth           int
+	quoted, escaped bool
 	// Native streams require event names and monotonic sequence numbers. Keep
 	// original lines until it is clear whether their trailing text is a marker.
 	pending  []byte
@@ -56,9 +60,52 @@ func (w *Writer) Write(p []byte) (int, error) {
 	if !w.transform() {
 		return w.ResponseWriter.Write(p)
 	}
-	w.WriteHeaderNow()
 	n := len(p)
 	sse := strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream")
+	if !sse {
+		if w.jsonDone {
+			if len(bytes.TrimSpace(p)) == 0 {
+				return n, nil
+			}
+			w.err = errors.New("unexpected data after JSON reply")
+			return 0, w.err
+		}
+		if len(w.buf)+n > maxReply {
+			w.err = errors.New("privacy response buffer limit")
+			return 0, w.err
+		}
+		w.buf = append(w.buf, p...)
+		// Track JSON nesting incrementally so fragmented writes stay linear.
+		for _, b := range p {
+			if w.quoted {
+				if w.escaped {
+					w.escaped = false
+				} else if b == '\\' {
+					w.escaped = true
+				} else if b == '"' {
+					w.quoted = false
+				}
+				continue
+			}
+			switch b {
+			case '"':
+				w.quoted = true
+			case '{', '[':
+				w.depth++
+			case '}', ']':
+				w.depth--
+			}
+		}
+		if w.depth == 0 && !w.quoted && len(bytes.TrimSpace(w.buf)) > 0 && gjson.ValidBytes(w.buf) {
+			if err := w.drain(false); err != nil {
+				return 0, err
+			}
+			w.jsonDone = true
+			w.ResponseWriter.Flush()
+		}
+		return n, nil
+	}
+	w.WriteHeaderNow()
 	for len(p) > 0 {
 		i := -1
 		if sse {
@@ -189,6 +236,9 @@ func (w *Writer) drain(sse bool) error {
 	if len(line) > maxReply {
 		w.err = errors.New("privacy restored response limit")
 		return w.err
+	}
+	if !sse && !w.ResponseWriter.Written() {
+		w.Header().Set("Content-Length", strconv.Itoa(len(line)))
 	}
 	return w.emit(line)
 }

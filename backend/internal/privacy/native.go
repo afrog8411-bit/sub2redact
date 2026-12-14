@@ -77,9 +77,13 @@ type nativeRequest struct {
 	nodes     int
 	fixed     []string
 	arguments bool
+	replay    []string
 }
 
 type nativeArgs map[string]any
+
+// A distinct string type prevents another replacement within a verified tag.
+type preservedMarker string
 
 func (p *scanner) native(protocol string, body []byte) error {
 	if (protocol != "chat" && protocol != "responses" && protocol != "messages") || len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
@@ -89,6 +93,14 @@ func (p *scanner) native(protocol string, body []byte) error {
 	root, err := n.read(protocol, gjson.ParseBytes(body), 0)
 	if err != nil {
 		return err
+	}
+	// Accept only markers in a historical tool argument that were independently
+	// reconstructed from sensitive text in this same scoped request. No lookup
+	// against earlier exchanges is performed, even for the same account.
+	for _, token := range n.replay {
+		if _, ok := p.x.values[token]; !ok {
+			return ErrUnsupported
+		}
 	}
 	replace := p.replacer()
 	// Identifiers, schema keys and numeric values must retain their exact
@@ -199,6 +211,10 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	case "value":
 		switch v.Type {
 		case gjson.String:
+			if n.arguments && strings.HasPrefix(v.Str, markerStart) && len(v.Str) == len(markerStart)+32+2 && strings.HasSuffix(v.Str, "]]") {
+				n.replay = append(n.replay, v.Str)
+				return preservedMarker(v.Str), nil
+			}
 			return n.scan(v.Str)
 		case gjson.Number:
 			return n.read("number", v, depth+1)

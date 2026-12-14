@@ -1,6 +1,7 @@
 package privacy
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -126,4 +127,34 @@ func TestNativeChatTextShape(t *testing.T) {
 	require.True(t, content.IsArray())
 	require.Equal(t, "probe@outlook.com", x.Restore(content.Get("0.text").Str))
 	require.NotContains(t, string(x.Body), "outlook")
+}
+
+func TestPrivacyToolReplay(t *testing.T) {
+	const email = "replay@outlook.com"
+	for _, tc := range []struct{ protocol, first, history, markerPath string }{
+		{"chat", `{"model":"fixture","messages":[{"role":"user","content":"%s"}]}`, `{"model":"fixture","messages":[{"role":"user","content":"%s"},{"role":"assistant","tool_calls":[{"id":"call_a","type":"function","function":{"name":"find","arguments":"{\"email\":\"%s\"}"}}]},{"role":"tool","tool_call_id":"call_a","content":"done"}]}`, "messages.0.content"},
+		{"responses", `{"model":"fixture","input":"%s"}`, `{"model":"fixture","input":[{"role":"user","content":"%s"},{"type":"function_call","call_id":"call_a","name":"find","arguments":"{\"email\":\"%s\"}"},{"type":"function_call_output","call_id":"call_a","output":"done"}]}`, "input"},
+		{"messages", `{"model":"fixture","max_tokens":10,"messages":[{"role":"user","content":"%s"}]}`, `{"model":"fixture","max_tokens":10,"messages":[{"role":"user","content":"%s"},{"role":"assistant","content":[{"type":"tool_use","id":"call_a","name":"find","input":{"email":"%s"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_a","content":"done"}]}]}`, "messages.0.content"},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			e := NewEngine(nil)
+			x, err := e.Prepare(tc.protocol, []byte(fmt.Sprintf(tc.first, email)), 3, 1)
+			require.NoError(t, err)
+			token := gjson.GetBytes(x.Body, tc.markerPath).Str
+			require.Equal(t, email, x.Restore(token))
+			x.Close()
+			history := []byte(fmt.Sprintf(tc.history, email, token))
+			x, err = e.Prepare(tc.protocol, history, 3, 1)
+			require.NoError(t, err)
+			require.NotContains(t, string(x.Body), email)
+			require.Equal(t, 2, strings.Count(string(x.Body), token))
+			x.Close()
+			_, err = e.Prepare(tc.protocol, history, 3, 2)
+			require.ErrorIs(t, err, ErrUnsupported)
+			_, err = e.Prepare(tc.protocol, []byte(fmt.Sprintf(tc.history, "plain history", token)), 3, 1)
+			require.ErrorIs(t, err, ErrUnsupported)
+			_, err = e.Prepare(tc.protocol, []byte(fmt.Sprintf(tc.first, token)), 3, 1)
+			require.ErrorIs(t, err, ErrUnsupported)
+		})
+	}
 }
