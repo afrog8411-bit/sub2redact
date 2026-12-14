@@ -1,0 +1,6 @@
+services:
+  sub2api:
+    environment:
+      GATEWAY_PRIVACY_WORDS_FILE: /run/sub2redact/words.json
+    volumes:
+      - ${SUB2REDACT_WORDS_FILE:?set absolute words file path}:/run/sub2redact/words.json:ro

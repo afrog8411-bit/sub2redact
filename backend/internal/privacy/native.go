@@ -84,6 +84,7 @@ type nativeArgs map[string]any
 
 // A distinct string type prevents another replacement within a verified tag.
 type preservedMarker string
+type protocolLiteral string
 
 func (p *scanner) native(protocol string, body []byte) error {
 	if (protocol != "chat" && protocol != "responses" && protocol != "messages") || len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
@@ -94,6 +95,19 @@ func (p *scanner) native(protocol string, body []byte) error {
 	if err != nil {
 		return err
 	}
+	replace := p.replacer()
+	// Identifiers, schema keys and numeric values must retain their exact
+	// semantics. Reject if a later text field identified one as sensitive.
+	for _, s := range n.fixed {
+		if _, err := replace.mask(s, true); err != nil {
+			return ErrBlocked
+		}
+	}
+	result, err := maskNative(root, replace)
+	if err != nil {
+		return err
+	}
+	p.x.values = replace.used
 	// Accept only markers in a historical tool argument that were independently
 	// reconstructed from sensitive text in this same scoped request. No lookup
 	// against earlier exchanges is performed, even for the same account.
@@ -101,18 +115,6 @@ func (p *scanner) native(protocol string, body []byte) error {
 		if _, ok := p.x.values[token]; !ok {
 			return ErrUnsupported
 		}
-	}
-	replace := p.replacer()
-	// Identifiers, schema keys and numeric values must retain their exact
-	// semantics. Reject if a later text field identified one as sensitive.
-	for _, s := range n.fixed {
-		if replace.Replace(s) != s {
-			return ErrBlocked
-		}
-	}
-	result, err := maskNative(root, replace)
-	if err != nil {
-		return err
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil || len(encoded) > MaxChatBytes {
@@ -136,7 +138,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		if !slices.Contains(strings.Fields(kind[1:]), v.Str) {
 			return nil, ErrUnsupported
 		}
-		return v.Str, nil
+		return protocolLiteral(v.Str), nil
 	}
 	if item, ok := strings.CutPrefix(kind, "[]"); ok {
 		return n.array(item, v, depth)
@@ -170,7 +172,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		if err != nil {
 			return nil, err
 		}
-		return []any{map[string]any{"type": "text", "text": text}}, nil
+		return []any{map[string]any{"type": protocolLiteral("text"), "text": text}}, nil
 	case "stop":
 		if v.Type == gjson.String {
 			return n.scan(v.Str)
@@ -385,10 +387,10 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 
 // Function arguments are JSON embedded in a string. Rewrite decoded fields
 // before encoding the inner document so escaping cannot hide a match.
-func maskNative(v any, r *strings.Replacer) (any, error) {
+func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
-		return r.Replace(x), nil
+		return r.mask(x, false)
 	case nativeArgs:
 		obj, err := maskNative(map[string]any(x), r)
 		if err != nil {
@@ -419,26 +421,79 @@ func maskNative(v any, r *strings.Replacer) (any, error) {
 	return v, nil
 }
 
-func (p *scanner) replacer() *strings.Replacer {
-	if len(p.tokens) == 0 {
-		return strings.NewReplacer()
-	}
-	keys := make([]string, 0, len(p.tokens))
+// Snapshot patterns before masking. Merged spans must not change how later
+// fields are matched. Bound total prefix work even on repetitive input.
+type nativeMatcher struct {
+	p         *scanner
+	buckets   [256][]string
+	used      map[string]string
+	budget    int
+	remaining int
+}
+
+func (p *scanner) replacer() *nativeMatcher {
+	r := &nativeMatcher{p: p, used: make(map[string]string), budget: 64 << 20, remaining: MaxChatBytes}
 	for k := range p.tokens {
-		keys = append(keys, k)
+		r.buckets[k[0]] = append(r.buckets[k[0]], k)
 	}
-	slices.SortFunc(keys, func(a, b string) int {
-		if len(a) > len(b) {
-			return -1
-		}
-		if len(a) < len(b) {
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	pairs := make([]string, 0, len(keys)*2)
-	for _, k := range keys {
-		pairs = append(pairs, k, p.tokens[k])
+	for i := range r.buckets {
+		slices.SortFunc(r.buckets[i], func(a, b string) int { return len(b) - len(a) })
 	}
-	return strings.NewReplacer(pairs...)
+	return r
+}
+func (r *nativeMatcher) mask(s string, fixed bool) (string, error) {
+	if len(r.p.tokens) == 0 {
+		return s, nil
+	}
+	var out strings.Builder
+	cursor := 0
+	for i := 0; i < len(s); {
+		end := i
+		// Examine every start inside a match, including self-overlaps. A match
+		// beginning exactly at end is independent and gets its own marker.
+		for j := i; j == i || j < end; j++ {
+			for _, k := range r.buckets[s[j]] {
+				if j+len(k) <= end {
+					break
+				}
+				r.budget -= len(k)
+				if r.budget < 0 {
+					return "", ErrBlocked
+				}
+				if strings.HasPrefix(s[j:], k) {
+					if fixed {
+						return "", ErrBlocked
+					}
+					end = j + len(k)
+					if end-i > 512 {
+						return "", ErrBlocked
+					}
+					break
+				}
+			}
+		}
+		if end == i {
+			i++
+			continue
+		}
+		value := s[i:end]
+		if err := r.p.remember(value); err != nil {
+			return "", err
+		}
+		token := r.p.tokens[value]
+		r.remaining -= len(token)
+		if r.remaining < 0 {
+			return "", ErrUnsupported
+		}
+		r.used[token] = r.p.x.values[token]
+		out.WriteString(s[cursor:i])
+		out.WriteString(token)
+		cursor = end
+		i = end
+	}
+	if cursor == 0 {
+		return s, nil
+	}
+	out.WriteString(s[cursor:])
+	return out.String(), nil
 }

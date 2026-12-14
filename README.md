@@ -1,6 +1,6 @@
 # 蛙宇 Sub2Redact
 
-本分支基于 Sub2API v0.2.29，为所有 Key 默认开启 Magpie 文本规则。支持 Chat Completions、Responses 和 Messages 的已验证字段、流式响应、工具参数扫描与完整历史 WebSocket 请求。可选本地 AstrLink Guard 增强中文识别。
+本分支基于 Sub2API v0.2.29，为所有 Key 默认开启 Magpie 文本规则。支持 Chat Completions、Responses 和 Messages 的已验证字段、流式响应、工具参数扫描与完整历史 WebSocket 请求。可在隐私中心按 Key 选择本地 AstrLink Guard 增强中文识别。升级前请核对模型目录和词表，首次启动决定旧 Key 的默认继承策略。
 
 **当前为隔离环境候选版。** 服务端会接触原文。规则会漏掉未配置的公司名、示例域名邮箱和部分个人信息。图片、附件、隐式历史及未适配的生成端点会被拒绝。原版 Sub2API 镜像不含这些改动。
 

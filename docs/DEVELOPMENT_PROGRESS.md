@@ -2,7 +2,16 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
-## 实现与证据
+## RC5 验收更新 · 2026-12-15
+
+[整栈记录](../tools/privacy-proof/rc5-verified.json) · [RC4 长测](../tools/privacy-proof/rc4-everysec.json)
+
+- 修复词表与邮箱交叠泄露、协议枚举误改。仅保留实际输出的映射，限制重叠长度、匹配开销与标记输出。生产配置拒绝关闭保护。首次升级继承请见部署文档。
+- 定向 Go 单元、真实 PostgreSQL 策略集成、Linux race（privacy、privstats）、两组合成语料和 37 组 HTTP 容量测试通过。真实网关执行 310 项迁移，模拟供应商验证 Codex、Claude Code、双用户、两轮工具、重试计费、统计与合成标记留存。首次测试早于构建结束，重跑后发现 AstrLink 把 QuartzDawnFixture 片段标为凭据。保留 403 零转发断言，另用 Project Dawn 核验词表。模型误报风险仍存在。
+- 同库 RC5 → RC4 → RC5 隔离演练保留增强 v1、词表、过期写入 409 和策略表不可用 503，故障转发为零。RC4 未修复交叠问题。生产须另备已通过同等保护测试的版本。
+- RC5 网关中间件在 Go 并行度 3、软内存目标 1536 MiB 下，每组 40 次。4 KiB 并发 4 冷组 p95 1.034 ms，128 KiB 并发 8 冷组 37.121 ms。增强短文本 p95 397.475 ms、2.9 次/秒，每次累计分配约 102 MiB。RC4 标准模式 1800 秒内转发和用量各 3502，阻断 98，网关峰值 90.44 MiB，Redis 探测最长 662 ms。RC5 尚无同等时长结果。
+
+## 较早版本实现与证据
 
 | 阶段 | 交付 | 验证范围 |
 | --- | --- | --- |

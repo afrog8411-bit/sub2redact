@@ -38,18 +38,18 @@ func TestPrivacyPolicyPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	require.Eventually(t, func() bool { return db.PingContext(t.Context()) == nil }, 20*time.Second, 250*time.Millisecond)
-	run := func(query string, args ...any) {
+	run := func(t *testing.T, query string, args ...any) {
 		t.Helper()
 		_, err := db.ExecContext(t.Context(), query, args...)
 		require.NoError(t, err)
 	}
 	ctx := t.Context()
-	run(`CREATE TABLE api_keys(id bigint PRIMARY KEY,user_id bigint,name text,deleted_at timestamptz);
+	run(t, `CREATE TABLE api_keys(id bigint PRIMARY KEY,user_id bigint,name text,deleted_at timestamptz);
  INSERT INTO api_keys VALUES (10,1,'mine',NULL),(20,2,'other',NULL),(30,1,'deleted',now());
  CREATE TABLE privacy_daily_stats(day date);`)
 	migration, err := os.ReadFile("../../migrations/254_privacy_key_policy.sql")
 	require.NoError(t, err)
-	run(string(migration))
+	run(t, string(migration))
 	var count int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_key_policy").Scan(&count))
 	require.Zero(t, count)
@@ -98,10 +98,61 @@ func TestPrivacyPolicyPostgres(t *testing.T) {
 	saved, err := SavePolicy(ctx, 1, 10, "standard", 2)
 	require.NoError(t, err)
 	require.Equal(t, &KeyPolicy{ID: 10, Name: "mine", Mode: "standard", Version: 3}, saved)
-	run("DELETE FROM api_keys WHERE id=10")
+	run(t, "DELETE FROM api_keys WHERE id=10")
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_key_policy").Scan(&count))
 	require.Zero(t, count)
-	run("DROP TABLE privacy_key_policy")
+	bootstrap, err := os.ReadFile("../../migrations/255_privacy_policy_bootstrap.sql")
+	require.NoError(t, err)
+	run(t, string(bootstrap))
+	t.Run("first start without model", func(t *testing.T) {
+		require.NoError(t, BootstrapPolicies(ctx, db, false))
+		require.NoError(t, BootstrapPolicies(ctx, db, true))
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_key_policy").Scan(&count))
+		require.Zero(t, count)
+	})
+	t.Run("empty installation", func(t *testing.T) {
+		run(t, `TRUNCATE privacy_policy_bootstrap; DELETE FROM api_keys;`)
+		require.NoError(t, BootstrapPolicies(ctx, db, true))
+		run(t, `INSERT INTO api_keys VALUES (20,2,'other',NULL)`)
+		require.NoError(t, BootstrapPolicies(ctx, db, true))
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_key_policy").Scan(&count))
+		require.Zero(t, count)
+	})
+	t.Run("legacy model upgrade", func(t *testing.T) {
+		run(t, `TRUNCATE privacy_policy_bootstrap; DELETE FROM api_keys;
+ INSERT INTO api_keys VALUES (20,2,'other',NULL),(30,1,'deleted',now()), (40,1,'explicit',NULL),(50,3,'already enhanced',NULL);
+ INSERT INTO privacy_key_policy VALUES (40,'standard',7),(50,'enhanced',9);
+ ALTER TABLE privacy_key_policy ADD CONSTRAINT fail_backfill CHECK (key_id<>20)`)
+		require.Error(t, BootstrapPolicies(ctx, db, true))
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_policy_bootstrap").Scan(&count))
+		require.Zero(t, count)
+		run(t, `ALTER TABLE privacy_key_policy DROP CONSTRAINT fail_backfill`)
+		results := make(chan error, 2)
+		for range 2 {
+			go func() { results <- BootstrapPolicies(ctx, db, true) }()
+		}
+		for range 2 {
+			require.NoError(t, <-results)
+		}
+		run(t, `INSERT INTO api_keys VALUES (60,2,'new',NULL)`)
+		require.NoError(t, BootstrapPolicies(ctx, db, false))
+		require.NoError(t, BootstrapPolicies(ctx, db, true))
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM privacy_key_policy").Scan(&count))
+		require.Equal(t, 3, count)
+		SetEnhancedAvailable(true)
+		defer SetEnhancedAvailable(false)
+		for _, tc := range []struct {
+			user, key int64
+			mode      string
+			version   int64
+		}{{2, 20, "enhanced", 1}, {1, 40, "standard", 7}, {3, 50, "enhanced", 9}, {2, 60, "standard", 0}} {
+			mode, version, err := ResolvePolicy(ctx, tc.user, tc.key)
+			require.NoError(t, err)
+			require.Equal(t, tc.mode, mode)
+			require.Equal(t, tc.version, version)
+		}
+	})
+	run(t, "DROP TABLE privacy_key_policy")
 	_, _, err = ResolvePolicy(ctx, 2, 20)
 	require.Error(t, err)
 }

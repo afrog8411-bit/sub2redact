@@ -221,13 +221,68 @@ def verify_policies(port, tokens, keys, echo, enabled):
         check(len(echo.calls)==before,'over-limit enhanced request forwarded')
         check(panel(1)['keys'][0]['mode']=='standard','other account changed')
         request(port,'/v1/chat/completions',keys[1], 'x'*9000)
-        check(panel(0,kid,'standard',1)['version']==2,'reset policy')
+        if not os.getenv('PRIVACY_ROLLBACK_EXE'):
+            check(panel(0,kid,'standard',1)['version']==2,'reset policy')
     term='QuartzDawnFixture'
+    if enabled and os.getenv('PRIVACY_ROLLBACK_EXE'):
+        before=len(echo.calls)
+        request(port,'/v1/chat/completions',keys[0],term,403)
+        check(len(echo.calls)==before,'model secret verdict overridden by dictionary')
+        term='Project Dawn'
     for index,key in enumerate(keys):
         reply=request(port,'/v1/chat/completions',key,term)
         check(reply['choices'][0]['message']['content']=='Echo '+term,'word list restore')
         check((term.encode() in echo.calls[-1][1])==bool(index),'word list isolation')
     print('policy checks: scoped words, access, default and model availability',enabled)
+    return panel, kid
+
+
+def verify_rollback_policy(port, panel, kid, keys, echo, sql):
+    path = '/v1/chat/completions'
+    term = 'Project Dawn'
+    phrase = '明早和欧阳知微一起去。'
+
+    def verify_state():
+        data = panel(0)
+        entries = [k for k in data['keys'] if k['id'] == kid]
+        check(data['enhanced_available'] and len(entries) == 1 and
+              (entries[0]['mode'], entries[0]['version']) == ('enhanced', 1),
+              'enhanced policy unavailable or changed')
+
+    verify_state()
+    panel(0, kid, 'standard', 0, 409)
+    verify_state()
+    before = len(echo.calls)
+    # Break only policy lookups in the disposable cluster. Keep auth, usage
+    # and the rest of PostgreSQL live to distinguish a gateway-wide outage.
+    sql('ALTER TABLE privacy_key_policy RENAME TO smoke_policy_offline')
+    try:
+        panel(0, expected=503)
+        panel(0, kid, 'standard', 1, 503)
+        for key in keys:
+            blocked = request(port, path, key, phrase, 503)
+            check(blocked['error']['type'] == 'privacy_unavailable', 'unexpected denial reason')
+            check(len(echo.calls) == before, 'policy database failure forwarded traffic')
+    finally:
+        sql('ALTER TABLE smoke_policy_offline RENAME TO privacy_key_policy')
+    verify_state()
+    request(port, path, keys[0], 'x'*9000, 503)
+    request(port, path, keys[0], 'API_KEY=sk-'+('Sample12'*5), 403)
+    check(len(echo.calls) == before, 'blocked rollback probes reached upstream')
+    for key, text, secret in [(keys[0], term, term), (keys[0], phrase, '欧阳知微'),
+                              (keys[1], term+' '+EMAIL, EMAIL)]:
+        count = len(echo.calls)
+        result = request(port, path, key, text)
+        check(len(echo.calls) == count+1, 'rollback upstream count')
+        _, raw, headers = echo.calls[-1]
+        body = json.loads(raw)
+        content = body['messages'][-1]['content']
+        check(secret not in json.dumps(body, ensure_ascii=False)+headers and '[[SR:' in content,
+              'rollback masking failed')
+        if key == keys[1]:
+            check(term in content, 'word list crossed accounts')
+        check(result['choices'][0]['message']['content'] == 'Echo '+text, 'rollback restore failed')
+    return len(echo.calls)-before
 
 
 def run(stack, tmp, binary):
@@ -327,7 +382,7 @@ def run(stack, tmp, binary):
     COMMIT;""")
     user_id=int(sql("SELECT id FROM users WHERE email='user@example.invalid'"))
     wordfile=tmp/'scoped-words.json'
-    wordfile.write_text(json.dumps([dict(user_id=user_id,words=['QuartzDawnFixture'])]),encoding='utf8')
+    wordfile.write_text(json.dumps([dict(user_id=user_id,words=['QuartzDawnFixture','Project Dawn'])]),encoding='utf8')
     env['GATEWAY_PRIVACY_WORDS_FILE']=str(wordfile)
     model_dir=os.getenv('ASTRLINK_TEST_DIR')
     if model_dir:
@@ -398,7 +453,7 @@ def run(stack, tmp, binary):
         ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
         check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
         print('Codex: real gateway, SSE reply restored')
-    verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
+    panel, kid = verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
     verify_tool_replay(app_port,key,second,echo)
     retry_key = 'sk-' + secrets.token_hex(20)
     sql(f"""INSERT INTO groups(name,platform) VALUES ('retry','openai');
@@ -422,32 +477,39 @@ def run(stack, tmp, binary):
     print('503 retry: both attempts masked and one usage row')
     rollback = None
     if previous := os.environ.get('PRIVACY_ROLLBACK_EXE'):
+        check(model_dir, 'rollback rejected: enhanced policy requires ASTRLINK_TEST_DIR')
         previous = Path(previous).resolve(strict=True)
         with previous.open('rb') as f:
             prior_hash = hashlib.file_digest(f, 'sha256').hexdigest()
-        check(prior_hash != hashlib.file_digest(binary.open('rb'), 'sha256'), 'need two builds')
+        with binary.open('rb') as current:
+            check(prior_hash != hashlib.file_digest(current, 'sha256').hexdigest(), 'need two builds')
         before = int(sql('select count(*) from usage_logs'))
-        for offset, program in enumerate([previous, binary], 1):
+        expected_rows = before
+        for stage, program in [('rollback', previous), ('return', binary)]:
             app.terminate()
             app.wait(timeout=10)
-            app = launch(program)
-            count = len(echo.calls)
-            result = request(app_port, '/v1/chat/completions', second)
-            check(result['choices'][0]['message']['content'] == 'Echo '+EMAIL, 'rollback restore')
-            request(app_port, '/v1/chat/completions', key, 'API_KEY=sk-'+('Sample12'*5), 403)
-            check(len(echo.calls) == count+1 and marker.encode() not in echo.calls[-1][1], 'rollback privacy')
+            try:
+                app = launch(program)
+                expected_rows += verify_rollback_policy(app_port, panel, kid, [key, second], echo, sql)
+            except Exception as exc:
+                raise RuntimeError(f'{stage} rejected: enhanced policy checks failed') from exc
             for _ in range(25):
                 rows = int(sql('select count(*) from usage_logs'))
-                if rows >= before+offset:
+                if rows >= expected_rows:
                     break
                 time.sleep(.25)
-            check(rows == before+offset, 'rollback usage')
+            check(rows == expected_rows, f'{stage} rejected: usage mismatch')
             check(set(sql('select filename from schema_migrations').splitlines()) == applied, 'migration drift')
-        rollback = dict(previous_sha256=prior_hash, returns=2, usage_delta=rows-before)
-        print('rollback and return: same schema, masked echoes, credential blocks and retained usage')
+        rollback = dict(previous_sha256=prior_hash, returns=2, usage_delta=rows-before,
+                        enhanced_version=1, scoped_words=True, stale_write_status=409,
+                        policy_db_failure_status=503, policy_db_failure_forwarded=0)
+        print('rollback and return: enhanced v1 retained, scoped words, stale write 409, policy outage 503')
     soak = None
     if seconds := int(os.getenv('PRIVACY_SOAK_SECONDS', '0')):
         from stack_soak import measure
+        if rollback:
+            # The separate standard-mode soak sends payloads above the enhanced limit.
+            check(panel(0,kid,'standard',1)['version']==2,'prepare standard soak')
         soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check, redis_port, int(port))
     log.flush()
     logs = (tmp/'app.log').read_bytes()

@@ -2122,6 +2122,9 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		cfg.JWT.Secret = strings.Repeat("0", 32)
 	}
 
+	if !cfg.Gateway.ChatPrivacyPilot {
+		return nil, fmt.Errorf("gateway.chat_privacy_pilot must be enabled in Sub2Redact")
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate config error: %w", err)
 	}

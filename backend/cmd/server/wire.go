@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"sync"
@@ -58,10 +59,21 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		// Cleanup function provider
 		provideCleanup,
 
-		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup"),
+		// Application startup
+		provideApplication,
 	)
 	return nil, nil
+}
+
+func provideApplication(server *http.Server, audit *securityaudit.PromptService, plugins *service.PluginManager, cleanup func(), db *sql.DB, cfg *config.Config) (*Application, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	legacyEnhanced := cfg.Gateway.ChatPrivacyPilot && cfg.Gateway.PrivacyModelDir != ""
+	if err := privstats.BootstrapPolicies(ctx, db, legacyEnhanced); err != nil {
+		cleanup()
+		return nil, err
+	}
+	return &Application{Server: server, PromptAudit: audit, PluginManager: plugins, Cleanup: cleanup}, nil
 }
 
 func providePrivacyClientFactory() service.PrivacyClientFactory {

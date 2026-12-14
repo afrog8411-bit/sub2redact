@@ -1,0 +1,42 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-14T22:05:21.486736+00:00",
+  "executable_sha256": "960889f4251c8ab05a48cbb6ba64e3356ff3bc00298df259db8329359aa6c45c",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": true,
+  "claude_sse": true,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": {
+    "previous_sha256": "4fb85c2d666f2d6e7d81b3d6e6205bea6c8547494e8f5b68aaeb8a821c1cd7bd",
+    "returns": 2,
+    "usage_delta": 6,
+    "enhanced_version": 1,
+    "scoped_words": true,
+    "stale_write_status": 409,
+    "policy_db_failure_status": 503,
+    "policy_db_failure_forwarded": 0
+  }
+}
