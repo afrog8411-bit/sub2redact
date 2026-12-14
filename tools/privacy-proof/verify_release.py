@@ -1,0 +1,80 @@
+"""Offline consistency check for the two isolated stack receipts and binaries."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+
+
+def require(ok, label):
+    if not ok:
+        raise ValueError(label)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def pairs(items):
+    result = dict(items)
+    require(len(result) == len(items), 'duplicate field')
+    return result
+
+
+def verify(candidate, previous, functional, duration):
+    current, prior = digest(candidate), digest(previous)
+    require(current != prior, 'same binary')
+    full, long = [json.loads(path.read_bytes(), object_pairs_hook=pairs)
+                  for path in (functional, duration)]
+    for record in (full, long):
+        require(record['schema'] == 'sub2redact-stack-v1' and
+                record['environment'] == 'isolated_synthetic', 'fixture')
+        require(record['executable_sha256'] == current, 'candidate digest')
+        require(record['storage'] == ['stdout_stderr', 'pg_dump', 'redis_rdb', 'redis_aof']
+                and record['redis_fsync'] == 'everysec', 'storage')
+        require(record['initial_batch'] == dict(users=2, masked=9, blocked=1, usage_rows=9)
+                and record['retry'] == dict(attempts=2, usage_rows=1), 'billing')
+        for flag in ('markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
+            require(record[flag] is True, flag)
+    require(full['migrations'] == long['migrations'] >= 310, 'schema drift')
+    for flag in ('codex_goal', 'claude_read', 'codex_sse', 'claude_sse', 'enhanced_available'):
+        require(full[flag] is True, flag)
+    require(full['rollback'] == dict(previous_sha256=prior, returns=2, usage_delta=6,
+            enhanced_version=1, scoped_words=True, stale_write_status=409,
+            policy_db_failure_status=503, policy_db_failure_forwarded=0), 'rollback')
+    soak = long['soak']
+    require(1800 <= soak['seconds'] <= 3610 and soak['concurrency'] == 2
+            and soak['interval'] == 1, 'duration or load')
+    sent, blocked = soak['forwarded'], soak['denied']
+    require(all(type(n) is int and n > 0 for n in (sent, blocked, soak['usage']))
+            and sent == soak['usage'] and (sent + blocked) % 2 == 0
+            and blocked == (sent + blocked + 36) // 37, 'soak accounting')
+    require(len(soak['memory']) == 2 + (sent + blocked) // 120, 'memory samples')
+    peak = 0
+    for sample in soak['memory']:
+        now, high = sample['current_mib'], sample['peak_mib']
+        require(all(type(n) in (int, float) and math.isfinite(n) for n in (now, high))
+                and 0 < now <= high and high >= peak, 'invalid working set')
+        peak = high
+    require(soak['seconds'] / 10 <= (sent + blocked) / 2 <= math.ceil(soak['seconds']),
+            'inconsistent rounds with one-second interval and ten-second timeout')
+    for stage in [soak['p95_ms']] + [soak['stage_p95_ms'][k] for k in
+                                     ('before_mock', 'mock', 'after_mock')]:
+        require(set(stage) == {'1','4','32','128'} and all(type(n) in (float,int) and
+                math.isfinite(n) and n >= 0 for n in stage.values()), 'timings')
+    control = soak['control']
+    for probe in [control, control['gateway'], control['postgres'], control['redis']]:
+        require(type(probe['samples']) is int and probe['samples'] >= soak['seconds'] / 5
+                and type(probe['errors']) is int and probe['errors'] == 0, 'control probes')
+    return current
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for field in ('candidate', 'previous', 'functional', 'duration'):
+        parser.add_argument(field, type=Path)
+    try:
+        print('Verified isolated receipts for', verify(**vars(parser.parse_args())))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+        raise SystemExit('Receipt verification failed: ' + type(error).__name__) from None

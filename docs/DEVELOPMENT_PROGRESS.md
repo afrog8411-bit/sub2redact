@@ -2,6 +2,12 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC7 发布检查 · 2026-12-15
+
+[30 分钟验单](../tools/privacy-proof/rc7-duration.json) · [暂停与恢复](../deploy/magpie-privacy/rollback.md)
+
+标准规则每秒一轮、双用户并发，1800 秒内 3500 次转发对应 3500 条用量，阻断 98 次。网关峰值 89.89 MiB。4 KiB 和 128 KiB 端到端 p95 分别为 40.080 和 76.994 ms。独立探测未报告错误，未复现 RC5 长测波动。期间另运行了短时路由测试。全栈功能和长测验单与 RC7、RC6 程序摘要核对通过。125 个网关路由已纳入变更检查，111 个未支持入口逐一验证 422。其余 14 个为文本、WebSocket 和只读入口，清单检查本身不证明其全功能覆盖。独立测试不能替代线上部署核验。
+
 ## RC7 请求取消及超时 · 2026-12-15
 
 [整栈验单](../tools/privacy-proof/rc7-verified.json) · [兼容性](../tools/privacy-proof/client-matrix.md) · [容量与超载](../tools/privacy-proof/performance.md)

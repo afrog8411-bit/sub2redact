@@ -1,0 +1,215 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-14T23:40:07.769506+00:00",
+  "executable_sha256": "34c91105ab68a6335f9b7f82a5d2e64d818f7d37087df1a5f141b6ca7e6cb753",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": false,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 1800.0,
+    "forwarded": 3500,
+    "denied": 98,
+    "usage": 3500,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 69.94,
+        "peak_mib": 69.95
+      },
+      {
+        "current_mib": 85.47,
+        "peak_mib": 85.48
+      },
+      {
+        "current_mib": 87.6,
+        "peak_mib": 87.6
+      },
+      {
+        "current_mib": 87.68,
+        "peak_mib": 87.68
+      },
+      {
+        "current_mib": 87.75,
+        "peak_mib": 87.76
+      },
+      {
+        "current_mib": 88.36,
+        "peak_mib": 88.36
+      },
+      {
+        "current_mib": 88.43,
+        "peak_mib": 88.43
+      },
+      {
+        "current_mib": 88.45,
+        "peak_mib": 88.46
+      },
+      {
+        "current_mib": 88.47,
+        "peak_mib": 88.47
+      },
+      {
+        "current_mib": 88.9,
+        "peak_mib": 88.9
+      },
+      {
+        "current_mib": 88.98,
+        "peak_mib": 88.99
+      },
+      {
+        "current_mib": 88.97,
+        "peak_mib": 88.99
+      },
+      {
+        "current_mib": 88.99,
+        "peak_mib": 89.0
+      },
+      {
+        "current_mib": 89.0,
+        "peak_mib": 89.0
+      },
+      {
+        "current_mib": 89.0,
+        "peak_mib": 89.0
+      },
+      {
+        "current_mib": 89.0,
+        "peak_mib": 89.01
+      },
+      {
+        "current_mib": 89.0,
+        "peak_mib": 89.01
+      },
+      {
+        "current_mib": 89.03,
+        "peak_mib": 89.04
+      },
+      {
+        "current_mib": 89.03,
+        "peak_mib": 89.04
+      },
+      {
+        "current_mib": 89.03,
+        "peak_mib": 89.04
+      },
+      {
+        "current_mib": 89.79,
+        "peak_mib": 89.79
+      },
+      {
+        "current_mib": 89.79,
+        "peak_mib": 89.79
+      },
+      {
+        "current_mib": 89.79,
+        "peak_mib": 89.79
+      },
+      {
+        "current_mib": 89.83,
+        "peak_mib": 89.83
+      },
+      {
+        "current_mib": 89.83,
+        "peak_mib": 89.83
+      },
+      {
+        "current_mib": 89.86,
+        "peak_mib": 89.86
+      },
+      {
+        "current_mib": 89.86,
+        "peak_mib": 89.86
+      },
+      {
+        "current_mib": 89.86,
+        "peak_mib": 89.86
+      },
+      {
+        "current_mib": 89.86,
+        "peak_mib": 89.86
+      },
+      {
+        "current_mib": 89.89,
+        "peak_mib": 89.89
+      },
+      {
+        "current_mib": 89.89,
+        "peak_mib": 89.89
+      }
+    ],
+    "p95_ms": {
+      "1": 38.711,
+      "4": 40.08,
+      "32": 51.317,
+      "128": 76.994
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 37.183,
+        "4": 38.071,
+        "32": 49.222,
+        "128": 72.889
+      },
+      "mock": {
+        "1": 0.261,
+        "4": 0.278,
+        "32": 0.457,
+        "128": 1.122
+      },
+      "after_mock": {
+        "1": 1.018,
+        "4": 1.176,
+        "32": 1.667,
+        "128": 3.426
+      }
+    },
+    "control": {
+      "samples": 3528,
+      "errors": 0,
+      "max_interval_ms": 679.56,
+      "max_echo_ms": 164.28,
+      "gateway": {
+        "samples": 896,
+        "errors": 0,
+        "max_ms": 20.68
+      },
+      "redis": {
+        "samples": 895,
+        "errors": 0,
+        "max_ms": 101.66
+      },
+      "postgres": {
+        "samples": 895,
+        "errors": 0,
+        "max_ms": 103.88
+      }
+    }
+  },
+  "rollback": null
+}
