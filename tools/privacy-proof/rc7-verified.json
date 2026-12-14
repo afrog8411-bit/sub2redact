@@ -1,0 +1,44 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-14T22:59:53.051271+00:00",
+  "executable_sha256": "34c91105ab68a6335f9b7f82a5d2e64d818f7d37087df1a5f141b6ca7e6cb753",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": true,
+  "claude_sse": true,
+  "codex_goal": true,
+  "claude_read": true,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": {
+    "previous_sha256": "495df61dc472decbc65517ef6ed87f6809ec4c925769b282e211c5724d9c3cdb",
+    "returns": 2,
+    "usage_delta": 6,
+    "enhanced_version": 1,
+    "scoped_words": true,
+    "stale_write_status": 409,
+    "policy_db_failure_status": 503,
+    "policy_db_failure_forwarded": 0
+  }
+}

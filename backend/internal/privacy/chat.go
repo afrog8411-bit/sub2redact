@@ -2,6 +2,7 @@
 package privacy
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -62,6 +63,7 @@ func (x *Exchange) Restore(s string) string {
 }
 
 type scanner struct {
+	ctx     context.Context
 	tokens  map[string]string
 	x       *Exchange
 	fields  int
@@ -73,6 +75,9 @@ type scanner struct {
 }
 
 func (p *scanner) scan(text string) (string, error) {
+	if p.ctx != nil && p.ctx.Err() != nil {
+		return "", ErrUnavailable
+	}
 	p.fields++
 	if p.fields > 4096 || strings.Contains(text, markerStart) {
 		return "", ErrUnsupported
@@ -112,7 +117,13 @@ func (p *scanner) scan(text string) (string, error) {
 			return "", ErrUnavailable
 		}
 		p.seen[text] = true
+		if p.ctx != nil && p.ctx.Err() != nil {
+			return "", ErrUnavailable
+		}
 		values, e := p.detect(text)
+		if p.ctx != nil && p.ctx.Err() != nil {
+			return "", ErrUnavailable
+		}
 		if e != nil {
 			return "", e
 		}
@@ -210,18 +221,24 @@ func (p *scanner) remember(value string) error {
 	return nil
 }
 func (e *Engine) Prepare(protocol string, body []byte, userID, keyID int64) (*Exchange, error) {
+	return e.PrepareContext(context.Background(), protocol, body, userID, keyID)
+}
+func (e *Engine) PrepareContext(ctx context.Context, protocol string, body []byte, userID, keyID int64) (*Exchange, error) {
 	mode := "standard"
 	if e != nil && e.detect != nil {
 		mode = "enhanced"
 	}
-	return e.PreparePolicy(protocol, body, userID, keyID, mode, 0)
+	return e.PreparePolicyContext(ctx, protocol, body, userID, keyID, mode, 0)
 }
 func (e *Engine) PreparePolicy(protocol string, body []byte, userID, keyID int64, mode string, version int64) (*Exchange, error) {
-	if e == nil || version < 0 || (mode != "standard" && mode != "enhanced") || (mode == "enhanced" && e.detect == nil) {
+	return e.PreparePolicyContext(context.Background(), protocol, body, userID, keyID, mode, version)
+}
+func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body []byte, userID, keyID int64, mode string, version int64) (*Exchange, error) {
+	if ctx.Err() != nil || e == nil || version < 0 || (mode != "standard" && mode != "enhanced") || (mode == "enhanced" && e.detect == nil) {
 		return nil, ErrUnavailable
 	}
 	x := &Exchange{Protocol: protocol, values: make(map[string]string)}
-	p := scanner{x: x, tokens: make(map[string]string), words: e.words[userID]}
+	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID]}
 	if mode == "enhanced" {
 		p.detect = e.detect
 		p.seen = make(map[string]bool)
@@ -234,6 +251,10 @@ func (e *Engine) PreparePolicy(protocol string, body []byte, userID, keyID int64
 	if err := p.native(protocol, body); err != nil {
 		x.Close()
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		x.Close()
+		return nil, ErrUnavailable
 	}
 	return x, nil
 }

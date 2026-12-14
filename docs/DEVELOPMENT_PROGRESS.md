@@ -2,6 +2,14 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC7 请求取消及超时 · 2026-12-15
+
+[整栈验单](../tools/privacy-proof/rc7-verified.json) · [兼容性](../tools/privacy-proof/client-matrix.md) · [容量与超载](../tools/privacy-proof/performance.md)
+
+修复三个取消路径仍进入下游、策略查询晚于两秒却被接受的问题。隐私扫描前、字段间、模型返回后及交给下游前检查请求上下文。真实 HTTP 断连测试在首个模拟检测中取消，只进入一次检测，下游零次。运行中的单次 CPU 推理不能抢占，已发出的请求也不能撤回。查询超时后返回的策略被拒绝，测试返回 503。
+
+定向 Go 回归及隔离整栈通过，包括真实 Claude Code Read、Codex get_goal、重试计费、存储标记检查及 RC7 → RC6 → RC7 策略演练。RC6 缺少取消及迟到策略修复，演练不代表可用于生产回退。RC7 未验证真实供应商缓存、Cursor、整机容量及生产灰度。此前长测与性能数据按版本列示。
+
 ## RC6 工具兼容性 · 2026-12-15
 
 [客户端矩阵](../tools/privacy-proof/client-matrix.md) · [回退演练](../tools/privacy-proof/rc6-verified.json) · [分段测量](../tools/privacy-proof/rc6-stage.json)

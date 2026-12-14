@@ -101,6 +101,10 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			return
 		}
 		req := c.Request
+		if req.Context().Err() != nil {
+			reject(503, "privacy_unavailable")
+			return
+		}
 		beta := protocol == "messages" && req.URL.RawQuery == "beta=true"
 		if c.ContentType() != "application/json" || (req.URL.RawQuery != "" && !beta) || len(req.Header.Values("Content-Encoding")) > 1 {
 			reject(422, "privacy_unsupported")
@@ -126,16 +130,19 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 		}
 		var x *privacy.Exchange
 		if resolve == nil {
-			x, err = engine.Prepare(protocol, raw, userID, keyID)
+			x, err = engine.PrepareContext(req.Context(), protocol, raw, userID, keyID)
 		} else {
 			ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
 			mode, version, resolveErr := resolve(ctx, userID, keyID)
+			// Check before cancel: a resolver may return a stale success after its deadline.
+			deadline, _ := ctx.Deadline()
+			expired := ctx.Err() != nil || !time.Now().Before(deadline)
 			cancel()
-			if resolveErr != nil {
+			if resolveErr != nil || expired {
 				reject(503, "privacy_unavailable")
 				return
 			}
-			x, err = engine.PreparePolicy(protocol, raw, userID, keyID, mode, version)
+			x, err = engine.PreparePolicyContext(req.Context(), protocol, raw, userID, keyID, mode, version)
 		}
 		if errors.Is(err, privacy.ErrUnavailable) {
 			reject(503, "privacy_unavailable")
@@ -147,6 +154,11 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 		}
 		if err != nil {
 			reject(422, "privacy_unsupported")
+			return
+		}
+		if req.Context().Err() != nil {
+			x.Close()
+			reject(503, "privacy_unavailable")
 			return
 		}
 		count = x.Count()
