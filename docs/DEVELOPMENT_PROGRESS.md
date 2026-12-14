@@ -2,6 +2,10 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC7 长历史前缀与隔离 · 2026-12-15
+
+[前缀验单](../tools/privacy-proof/rc7-prefix.json)。相同 Key 的两次请求仅改变末轮，130041 字节历史经 JSON 转义后出站共享 135105 字节前缀。两个用户共三把 Key，同一用户的两把 Key 亦得到不同的邮箱标记。四次请求分别新增 2、1、1 条用量，回显均还原。供应商的真实缓存命中和折扣需另行测量。RC7 包内页面为构建时的历史记录，开发分支 ab6b62d 更新页面为 RC7 验单。
+
 ## RC7 发布检查 · 2026-12-15
 
 [30 分钟验单](../tools/privacy-proof/rc7-duration.json) · [暂停与恢复](../deploy/magpie-privacy/rollback.md)

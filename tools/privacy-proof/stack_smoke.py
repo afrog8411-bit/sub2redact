@@ -150,6 +150,43 @@ def request(port, path, key=None, text=EMAIL, expected=200, payload=None):
         return json.loads(data)
 
 
+def verify_prefix(port, key, other, echo, sql):
+    sibling = 'sk-' + secrets.token_hex(20)
+    sql(f"""INSERT INTO api_keys(user_id,key,name,group_id)
+          SELECT user_id,'{sibling}','sibling',group_id FROM api_keys WHERE name='smoke';""")
+    def counts():
+        return [int(v) for v in sql("SELECT count(l.id) FROM api_keys k LEFT JOIN usage_logs l ON l.api_key_id=k.id WHERE k.name IN ('smoke','second','sibling') GROUP BY k.name ORDER BY k.name").splitlines()]
+    check(counts() == [4, 0, 5], 'prefix initial billing')
+    history = 'Contact ' + EMAIL + '\n' + 'return page(items, limit)\n' * 5000
+    calls = []
+    for account, suffix in [(key, 'one'), (key, 'two'), (other, 'two'), (sibling, 'two')]:
+        last = suffix + ' ' + EMAIL
+        body = dict(model=MODEL, messages=[dict(role='system', content=history),
+                                           dict(role='user', content=last)])
+        before = len(echo.calls)
+        reply = request(port, '/v1/chat/completions', account, payload=body)
+        check(len(echo.calls) == before + 1 and reply['choices'][0]['message']['content'] == last,
+              'prefix reply or count')
+        _, wire, headers = echo.calls[-1]
+        messages = json.loads(wire)['messages']
+        check(EMAIL not in json.dumps(messages) + headers and account not in headers, 'prefix leak')
+        tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', messages[0]['content'])
+        check(len(tokens) == 1 and messages[0]['content'].replace(tokens[0], EMAIL) == history
+              and messages[-1]['content'].replace(tokens[0], EMAIL) == last, 'prefix mismatch')
+        calls.append((wire, tokens[0]))
+    prefix = len(os.path.commonprefix([calls[0][0], calls[1][0]]))
+    check(prefix >= len(history.encode()) and calls[0][1] == calls[1][1] and len({token for _, token in calls}) == 3,
+          'unstable prefix or shared marker')
+    for _ in range(25):
+        actual = counts()
+        if actual == [5, 1, 7]:
+            break
+        time.sleep(.25)
+    check(actual == [5, 1, 7], 'prefix per-key billing')
+    print('reusable wire prefix bytes', prefix, 'distinct cross-user markers')
+    return dict(shared_bytes=prefix, history_bytes=len(history.encode()), isolated=True, distinct_keys=3, usage_delta=[2, 1, 1])
+
+
 def verify_tool_replay(port, key, other, echo):
     path = '/v1/chat/completions'
     history = [dict(role='user', content='Tool replay '+EMAIL)]
@@ -210,7 +247,7 @@ def verify_policies(port, tokens, keys, echo, enabled):
             return json.loads(raw).get('data')
     data=panel(0)
     check(data['enhanced_available']==enabled,'wrong model state')
-    expected_names = {'smoke'}
+    expected_names = {'smoke','sibling'}
     if os.getenv('PRIVACY_CLAUDE') == '1':
         expected_names.add('claude')
     if os.getenv('PRIVACY_CODEX_EXE'):
@@ -500,6 +537,7 @@ def run(stack, tmp, binary):
             time.sleep(.25)
         check(rows == '3', 'unexpected Codex usage row count')
         print('Codex: get_goal round trip, three calls billed')
+    prefix = verify_prefix(app_port, key, second, echo, sql)
     panel, kid = verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
     verify_tool_replay(app_port,key,second,echo)
     retry_key = 'sk-' + secrets.token_hex(20)
@@ -583,7 +621,7 @@ def run(stack, tmp, binary):
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
                 retry=dict(attempts=len(attempts), usage_rows=int(billed)),
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
-                codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
+                codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,prefix=prefix,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 
 
 if __name__ == '__main__':
