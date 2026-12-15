@@ -2,10 +2,11 @@
 
 本分支基于 Sub2API v0.2.29，为所有 Key 默认开启 Magpie 文本规则。支持 Chat Completions、Responses 和 Messages 的已验证字段、流式响应、工具参数扫描与完整历史 WebSocket 请求。可在隐私中心按 Key 选择本地 AstrLink Guard 增强中文识别。升级前请核对模型目录和词表，首次启动决定旧 Key 的默认继承策略。
 
-**RC10 为隔离环境候选版，尚未部署到生产。** 站长承诺不人工查看对话、代码及回复。服务器会接触原文，规则和模型都可能漏检。开源和运行程序自报的摘要无法独立证明运营者履约。希望原文留在本机的用户可先使用 [Magpie 官方客户端](https://github.com/yetone/Magpie/releases/latest) 并用虚构信息验证实际出站。
+**RC12 是隔离环境候选版，尚未部署到生产。** 站长承诺不人工查看对话、代码及回复。服务器会接触原文，规则和模型都可能漏检。开源和运行程序自报的摘要无法独立证明运营者履约。希望原文留在本机的用户可先使用 [Magpie 官方客户端](https://github.com/yetone/Magpie/releases/latest) 并用虚构信息验证实际出站。
 
 | 目标 | 从这里开始 |
 | --- | --- |
+| 从 Sub2API v0.2.29 升级 | [Linux 切换、回退和连接处理](tools/privacy-proof/handoff.md) · [隔离验单](tools/privacy-proof/rc12-handoff.json) |
 | 管理自己的密钥 | 登录后从 `/keys` 进入对应密钥，或从 `/privacy` 查看本人七天统计及保护模式。 |
 | 查看站长承诺和运行摘要 | `/privacy-proof` 展示服务端自报信息、历史隔离验单及本地脱敏工具下载入口。 |
 | 接入客户端 | [支持范围](tools/privacy-proof/client-matrix.md) 包含 Codex、Claude Code 与 [Cursor 验收边界](tools/privacy-proof/cursor-compatibility.md)。 |

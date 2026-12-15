@@ -1,0 +1,19 @@
+[Unit]
+Description=Sub2Redact loopback admission gate
+After=network.target
+
+[Service]
+User=sub2handoff
+Group=sub2handoff
+RuntimeDirectory=sub2handoff
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/sub2redact/sub2handoff --listen 18081 --target 18080 --control /run/sub2handoff/control.sock --max-wait 45 --max-pending 64
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

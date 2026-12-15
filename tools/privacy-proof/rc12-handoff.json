@@ -1,0 +1,42 @@
+{
+  "schema": "sub2redact-handoff-v1",
+  "environment": "isolated_synthetic",
+  "transitions": [
+    {
+      "previous_sha256": "bb4de50337c5bda69b240c710aecad3911d29c38db7ee332554de4221ebd69b6",
+      "current_sha256": "cae3f17a5b7385bb955b62f07fde367bacd71899c91c9a482b1694bd17ac4ba3",
+      "before": 306,
+      "after": 310,
+      "tables": 10,
+      "matched": true,
+      "pause_ms": 7343.62
+    },
+    {
+      "previous_sha256": "cae3f17a5b7385bb955b62f07fde367bacd71899c91c9a482b1694bd17ac4ba3",
+      "current_sha256": "5476ce567d86ee372fe5c35e872ee7faa487ce12fa422e7acc9bc131b2090eb0",
+      "before": 310,
+      "after": 310,
+      "tables": 12,
+      "matched": true,
+      "pause_ms": 7819.47
+    },
+    {
+      "previous_sha256": "5476ce567d86ee372fe5c35e872ee7faa487ce12fa422e7acc9bc131b2090eb0",
+      "current_sha256": "cae3f17a5b7385bb955b62f07fde367bacd71899c91c9a482b1694bd17ac4ba3",
+      "before": 310,
+      "after": 310,
+      "tables": 12,
+      "matched": true,
+      "pause_ms": 10386.1
+    }
+  ],
+  "queued": 2,
+  "sse_completed": true,
+  "ws_close": 1012,
+  "login_preserved": true,
+  "usage_rows": 7,
+  "balance_reconciled": true,
+  "credential_forwarded": 0,
+  "masked": true,
+  "gate_sha256": "a7a2bebe253139f709179f6762e224deec9505fdca81cdcc0600d5dbd38f3d5f"
+}

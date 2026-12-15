@@ -1,0 +1,19 @@
+[Unit]
+Description=Sub2Redact single gateway
+After=network-online.target
+
+[Service]
+User=sub2redact
+Group=sub2redact
+WorkingDirectory=/var/lib/sub2redact
+Environment=DATA_DIR=/var/lib/sub2redact
+Environment=SUB2REDACT_DRAIN_SECONDS=180
+EnvironmentFile=/etc/sub2redact/server.env
+ExecStart=/opt/sub2redact/current
+TimeoutStopSec=240s
+Restart=no
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

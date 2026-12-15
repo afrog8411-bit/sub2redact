@@ -128,6 +128,12 @@ func (p *scanner) native(protocol string, body []byte) error {
 			return ErrBlocked
 		}
 	}
+	for _, token := range n.replay {
+		if strings.HasPrefix(token, "[[SR:") {
+			replace.legacy = p.legacyCandidates()
+			break
+		}
+	}
 	result, err := maskNative(root, replace)
 	if err != nil {
 		return err
@@ -137,6 +143,12 @@ func (p *scanner) native(protocol string, body []byte) error {
 	// reconstructed from sensitive text in this same scoped request. No lookup
 	// against earlier exchanges is performed, even for the same account.
 	for _, token := range n.replay {
+		if current, legacy := replace.legacy[token]; legacy {
+			if _, ok := p.x.values[current]; !ok {
+				return ErrLegacyToolHistory
+			}
+			continue
+		}
 		if _, ok := p.x.values[token]; !ok {
 			return ErrUnsupported
 		}
@@ -239,7 +251,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	case "value":
 		switch v.Type {
 		case gjson.String:
-			if n.arguments && v.Str != "" && markerLen(v.Str) == len(v.Str) {
+			if n.arguments && v.Str != "" && (markerLen(v.Str) == len(v.Str) || legacyToolTag.MatchString(v.Str)) {
 				n.replay = append(n.replay, v.Str)
 				return preservedMarker(v.Str), nil
 			}
@@ -428,6 +440,15 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
 		return r.mask(x, false)
+	case preservedMarker:
+		if strings.HasPrefix(string(x), "[[SR:") {
+			current, ok := r.legacy[string(x)]
+			if !ok {
+				return nil, ErrLegacyToolHistory
+			}
+			return current, nil
+		}
+		return x, nil
 	case chatBlocks:
 		return x.mask(r)
 	case claudeBlocks:
@@ -469,6 +490,7 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 type nativeMatcher struct {
 	p         *scanner
 	buckets   [256][]string
+	legacy    map[string]string
 	used      map[string]string
 	budget    int
 	remaining int

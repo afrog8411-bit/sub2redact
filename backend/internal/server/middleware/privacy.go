@@ -173,6 +173,14 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			reject(403, "privacy_blocked")
 			return
 		}
+		if errors.Is(err, privacy.ErrLegacyToolHistory) {
+			c.Header("X-Sub2Redact-Error", "privacy_legacy_tool_history")
+			c.AbortWithStatusJSON(422, gin.H{"error": gin.H{
+				"type":    "privacy_legacy_tool_history",
+				"message": "Resend complete history with original tool arguments from trusted local records, or start a new conversation.",
+			}})
+			return
+		}
 		if err != nil {
 			reject(422, "privacy_unsupported")
 			return

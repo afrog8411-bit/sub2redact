@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/drain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -91,7 +92,9 @@ func main() {
 	}
 
 	// Normal server mode
-	runMainServer()
+	if err := runMainServer(); err != nil {
+		log.Fatalf("Gateway shutdown incomplete: %v", err)
+	}
 }
 
 func runSetupServer() {
@@ -131,7 +134,11 @@ func runSetupServer() {
 	}
 }
 
-func runMainServer() {
+func runMainServer() error {
+	timeout, err := drain.Timeout(os.Getenv("SUB2REDACT_DRAIN_SECONDS"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	cfg, err := config.LoadForBootstrap()
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
@@ -173,6 +180,11 @@ func runMainServer() {
 	}
 
 	// 启动服务器
+	gate := drain.New()
+	app.Server.Handler = gate.Wrap(app.Server.Handler)
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(quit)
 	go func() {
 		if err := app.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("Failed to start server: %v", err)
@@ -182,18 +194,17 @@ func runMainServer() {
 	log.Printf("Server started on %s", app.Server.Addr)
 
 	// 等待中断信号
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Shutting down server...")
+	log.Printf("Draining HTTP and WebSocket requests (timeout %s)...", timeout)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	if err := app.Server.Shutdown(ctx); err != nil {
-		log.Printf("Server forced to shutdown: %v", err)
+	if err := gate.Shutdown(ctx, app.Server); err != nil {
+		return err // run deferred cleanup, then signal failure to the supervisor
 	}
 
 	log.Println("Server exited")
+	return nil
 }

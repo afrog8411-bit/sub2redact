@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/drain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/privacy"
 	"github.com/coder/websocket"
@@ -62,6 +64,24 @@ func PrivacyWebSocket(relay ...gin.HandlerFunc) gin.HandlerFunc {
 		base.Header.Set("Content-Type", "application/json")
 		base.Header.Set("Accept", "text/event-stream")
 		var active *privacyWSTurn
+		stopping, force := drain.Signals(r.Context())
+		// Publish each admitted turn before the drain callback can decide
+		// the socket is idle. Only the read loop owns active.
+		var turnMu sync.Mutex
+		var lastDone <-chan struct{}
+		stopClose := context.AfterFunc(stopping, func() {
+			turnMu.Lock()
+			done := lastDone
+			turnMu.Unlock()
+			if done != nil {
+				<-done
+			}
+			_ = conn.Close(websocket.StatusServiceRestart, "server restarting; reconnect")
+		})
+		defer stopClose()
+		// The reader can be waiting on a cancelled turn instead of conn.Read.
+		stopForce := context.AfterFunc(force, func() { _ = conn.CloseNow() })
+		defer stopForce()
 		defer func() {
 			if active != nil {
 				active.cancel()
@@ -69,7 +89,7 @@ func PrivacyWebSocket(relay ...gin.HandlerFunc) gin.HandlerFunc {
 			}
 		}()
 		for {
-			kind, raw, err := conn.Read(context.Background())
+			kind, raw, err := conn.Read(force)
 			if err != nil {
 				return
 			}
@@ -96,12 +116,21 @@ func PrivacyWebSocket(relay ...gin.HandlerFunc) gin.HandlerFunc {
 					return
 				}
 			default:
-				ctx, stop := context.WithCancel(context.Background())
+				turnMu.Lock()
+				if stopping.Err() != nil {
+					turnMu.Unlock()
+					// Keep reading for the close handshake.
+					continue
+				}
+				done := make(chan struct{})
+				lastDone = done
+				turnMu.Unlock()
+				ctx, stop := context.WithCancel(force)
 				req := base.Clone(ctx)
 				req.Body = io.NopCloser(bytes.NewReader(body))
 				req.ContentLength = int64(len(body))
 				req.Header.Set("Content-Length", strconv.Itoa(len(body)))
-				active = &privacyWSTurn{conn: conn, ctx: ctx, cancel: stop, done: make(chan struct{}), header: make(http.Header)}
+				active = &privacyWSTurn{conn: conn, ctx: ctx, cancel: stop, done: done, header: make(http.Header)}
 				go active.serve(posts, req)
 			}
 		}
@@ -178,6 +207,7 @@ func (w *privacyWSTurn) serve(posts http.Handler, req *http.Request) {
 		// This goroutine runs outside the server's recovery middleware. Never log
 		// panic values, upstream error bodies or raw events.
 		panicked := recover() != nil
+		legacy := w.status == 422 && w.header.Get("X-Sub2Redact-Error") == "privacy_legacy_tool_history"
 		w.line, w.data, w.header = nil, nil, nil
 		if w.terminal.Swap(true) {
 			return
@@ -185,6 +215,8 @@ func (w *privacyWSTurn) serve(posts http.Handler, req *http.Request) {
 		switch {
 		case w.ctx.Err() != nil:
 			privacyWSSend(w.conn, []byte(`{"type":"response.cancelled","response":{"status":"cancelled"}}`))
+		case !panicked && legacy:
+			privacyWSError(w.conn, 422, "privacy_legacy_tool_history")
 		case !panicked && w.status >= 400 && w.status <= 599:
 			privacyWSError(w.conn, w.status, "request_rejected")
 		default:

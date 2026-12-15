@@ -7,11 +7,13 @@ services:
       args:
         COMMIT: ${SUB2REDACT_COMMIT:-unknown}
     container_name: sub2redact-gateway
+    stop_grace_period: ${SUB2REDACT_STOP_GRACE:-240s}
     ports: !override
       - "127.0.0.1:${SUB2REDACT_PORT:-18080}:8080"
     environment:
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?set a stable 64-character hex key}
       GATEWAY_CHAT_PRIVACY_PILOT: "true"
+      SUB2REDACT_DRAIN_SECONDS: ${SUB2REDACT_DRAIN_SECONDS:-180}
       GATEWAY_PRIVACY_MODEL_DIR: ""
       GOMAXPROCS: "3"
       GOMEMLIMIT: "1536MiB"
