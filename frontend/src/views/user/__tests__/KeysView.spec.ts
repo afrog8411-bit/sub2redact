@@ -318,6 +318,21 @@ describe('user KeysView column settings', () => {
       data: { keys, enhanced_available: available },
     })
 
+    it('shows OCR status independently of text mode for each key', async () => {
+      const items = [1, 2].map(id => ({ ...createApiKey(), id }))
+      listKeys.mockResolvedValue({ items, page: 1, page_size: 20, total: 2, pages: 1 })
+      getPolicies.mockResolvedValue({ data: {
+        keys: [{ ...enhanced, image_ocr: true }, { ...standard, image_ocr: false }],
+        enhanced_available: true, image_ocr_available: true
+      } })
+      const view = await mountView()
+      expect(view.findAllComponents(RouterLinkStub).map(link => link.text())).toEqual([
+        expect.stringContaining('Standard · Image OCR off'),
+        expect.stringContaining('Enhanced · Image OCR on')
+      ])
+      view.unmount()
+    })
+
     it('matches by id in one request, keeps secrets out of links and reuses settings across pages and sorting', async () => {
       const keys = [1, 2, 3].map(id => ({ ...createApiKey(), id, name: standard.name }))
       listKeys.mockResolvedValue({ items: keys, page: 1, page_size: 20, total: 40, pages: 2 })

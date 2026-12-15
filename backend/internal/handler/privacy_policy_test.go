@@ -31,7 +31,7 @@ func TestPrivacyPolicyHandlers(t *testing.T) {
 	const standard = `{"mode":"standard","version":0}`
 	require.Equal(t, 401, request("GET", "", false).Code)
 	require.Equal(t, 401, request("PUT", standard, false).Code)
-	for _, body := range []string{`{"mode":"off","version":0}`, `{"mode":"standard"}`, `{"mode":"standard","version":-1}`, `{"mode":"standard","version":null}`, `{"mode":"standard","version":0.5}`, `{"mode":"standard","version":0,"user_id":77}`, standard + standard} {
+	for _, body := range []string{`{"mode":"off","version":0}`, `{"mode":"standard"}`, `{"mode":"standard","version":-1}`, `{"mode":"standard","version":null}`, `{"mode":"standard","version":0.5}`, `{"mode":"standard","version":0,"user_id":77}`, `{"mode":"standard","version":0,"image_ocr":null}`, `{"mode":"standard","version":0,"image_ocr":"true"}`, standard + standard} {
 		require.Equal(t, 400, request("PUT", body, true).Code, body)
 	}
 	db, m, err := sqlmock.New()
@@ -43,19 +43,28 @@ func TestPrivacyPolicyHandlers(t *testing.T) {
 	defer stop()
 	privstats.SetEnhancedAvailable(false)
 	require.Equal(t, 503, request("PUT", `{"mode":"enhanced","version":0}`, true).Code)
-	m.ExpectQuery(`SELECT k.id,k.name,`).WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "mode", "version"}).AddRow(5, "demo", "standard", 0))
+	m.ExpectQuery(`SELECT k.id,k.name,`).WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "mode", "version", "image_ocr"}).AddRow(5, "demo", "standard", 0, false))
 	w := request("GET", "", true)
 	require.Equal(t, 200, w.Code)
-	require.Contains(t, w.Body.String(), `"keys":[{"id":5,"name":"demo","mode":"standard","version":0}]`)
+	require.Contains(t, w.Body.String(), `"keys":[{"id":5,"name":"demo","mode":"standard","version":0,"image_ocr":false}]`)
 	require.Contains(t, w.Body.String(), `"enhanced_available":false`)
+	require.Contains(t, w.Body.String(), `"image_ocr_available":false`)
+	const on = `{"mode":"standard","version":0,"image_ocr":true}`
+	require.Equal(t, 503, request("PUT", on, true).Code)
+	privstats.SetImageOCRAvailable(true)
+	defer privstats.SetImageOCRAvailable(false)
+	m.ExpectQuery("WITH owned AS").WithArgs(int64(42), int64(5), "standard", int64(0), true).WillReturnRows(sqlmock.NewRows([]string{"name", "version", "image_ocr"}).AddRow("demo", 1, true))
+	w = request("PUT", on, true)
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"image_ocr":true`)
 	for _, status := range []int{404, 409, 200} {
-		rows := sqlmock.NewRows([]string{"name", "version"})
+		rows := sqlmock.NewRows([]string{"name", "version", "image_ocr"})
 		if status == 409 {
-			rows.AddRow("demo", nil)
+			rows.AddRow("demo", nil, false)
 		} else if status == 200 {
-			rows.AddRow("demo", 1)
+			rows.AddRow("demo", 1, false)
 		}
-		m.ExpectQuery(`WITH owned AS`).WithArgs(int64(42), int64(5), "standard", int64(0)).WillReturnRows(rows)
+		m.ExpectQuery(`WITH owned AS`).WithArgs(int64(42), int64(5), "standard", int64(0), nil).WillReturnRows(rows)
 		w = request("PUT", standard, true)
 		require.Equal(t, status, w.Code)
 		if status == 200 {

@@ -16,8 +16,8 @@
           <h2 id="privacy-promise" class="text-xl font-semibold text-slate-100">站长的隐私承诺</h2>
           <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容。本页无法独立核验运营者是否履行承诺。</p>
           <p>按公开源码的设计，此版本为所有用户默认开启 Chat、Responses、Messages、Images 和 Gemini 的服务端文本脱敏。命中的内容会被替换或拦截，未识别的内容可能发往模型供应商。</p>
-          <p>脱敏范围仅限消息正文和图片提示词。即使消息附有图片或文件，正文仍会脱敏。图片和附件不脱敏，图中文字、文本文件内容、文件名和元数据都会原样发给模型供应商。</p>
-          <p lang="en">Redaction covers only message text and image prompts. We still redact the message text when you attach images or files. Images and attachments go to the model provider unchanged, including text in images, text file contents, filenames and metadata.</p>
+          <p>默认脱敏范围为消息正文和图片提示词。即使消息附有图片或文件，正文仍会脱敏。图片 OCR 可按密钥单独开启，默认关闭。关闭时图片不脱敏。开启后仅检查上传的受支持图片，遮挡识别出的敏感文字，可能漏检。含远程图片或图片读取失败的请求会被拒绝。人脸和文件附件不受保护，文本文件内容、文件名和元数据可能原样发给模型供应商。</p>
+          <p lang="en">By default, redaction covers message text and image prompts. We still redact the message text when you attach images or files. Image OCR is optional per API key and off by default. Images are not redacted when it is off. When on, it masks detected sensitive text only in supported image uploads and may miss some text. Requests with remote or unreadable images are rejected. Faces and file attachments are not protected. Text file contents, filenames and metadata may reach the model provider unchanged.</p>
         </section>
         <section aria-labelledby="privacy-limits" class="space-y-3 rounded-xl border border-slate-700 p-5 text-sm leading-relaxed text-slate-300">
           <h2 id="privacy-limits" class="text-lg font-semibold text-slate-100">使用须知与风险提示</h2>

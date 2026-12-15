@@ -23,7 +23,9 @@ import sys
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 MEDIA_MIGRATION = "256_privacy_media_protocols.sql"
+OCR_MIGRATION = "257_privacy_image_ocr.sql"
 ADDITIONS = {
+    OCR_MIGRATION,
     MEDIA_MIGRATION,
     "253_group_image_account_ids.sql", "253_privacy_daily_stats.sql",
     "254_privacy_key_policy.sql", "255_privacy_policy_bootstrap.sql",
@@ -48,7 +50,11 @@ PRIVACY = {
     "privacy_policy_bootstrap": "singleton legacy_enhanced completed_at",
 }
 EXTENSIONS = {
-    "privacy_key_policy": ("privacy_key_policy", "key_id", "to_jsonb(r)"),
+    # A newly added false value must hash like an old row without the column.
+    # Keep true in the fingerprint so later changes cannot pass verification.
+    "privacy_key_policy": ("privacy_key_policy", "key_id",
+                           "CASE WHEN to_jsonb(r)->'image_ocr' = 'false'::jsonb "
+                           "THEN to_jsonb(r) - 'image_ocr' ELSE to_jsonb(r) END"),
     # Preserve the distinction between SQL NULL and JSON null.
     "groups.image_account_ids": ("groups", "id",
                                  "jsonb_build_array(id, image_account_ids IS NULL, image_account_ids)"),
@@ -68,8 +74,8 @@ def approved():
         content = path.read_bytes().strip()
         if content:
             files[path.name] = {hashlib.sha256(content).hexdigest()}
-    if len(files) != 311 or not ADDITIONS <= files.keys():
-        raise ValueError("RC13 migration source set incomplete or changed")
+    if len(files) != 312 or not ADDITIONS <= files.keys():
+        raise ValueError("RC15 migration source set incomplete or changed")
     source = (BACKEND / "internal/repository/migrations_runner.go").read_text(encoding="utf8")
     for name, args in re.findall(r'"([^"\n]+\.sql)":\s*newMigrationChecksumCompatibilityRule\(([^)]*)\)', source):
         hashes = set(re.findall(r'"([a-f0-9]{64})"', args))
@@ -82,7 +88,8 @@ def stage_for(history):
     known = approved()
     if history.keys() == known.keys() - ADDITIONS:
         stage = "before"
-    elif history.keys() in (known.keys() - {MEDIA_MIGRATION}, known.keys()):
+    elif history.keys() in (known.keys() - {MEDIA_MIGRATION, OCR_MIGRATION},
+                           known.keys() - {OCR_MIGRATION}, known.keys()):
         stage = "after"
     else:
         raise ValueError("unknown, missing or partial migrations")
@@ -102,7 +109,7 @@ def read(sql, statement):
         raise ValueError("read-only database query failed") from None
 
 
-def check_schema(sql, stage):
+def check_schema(sql, stage, has_ocr):
     names = ", ".join(f"'{n}'" for n in (*TABLES, *PRIVACY))
     columns = read(sql, f"""
         SELECT json_object_agg(relname, cols) FROM (
@@ -129,6 +136,19 @@ def check_schema(sql, stage):
     elif image != "jsonb" or columns.get("privacy_key_policy", {}).get("#pk") != "key_id" or any(not set(fields.split()) <= columns.get(n, {}).keys()
                                  for n, fields in PRIVACY.items()):
         raise ValueError("RC12 schema incomplete")
+    policy = columns.get("privacy_key_policy", {})
+    if has_ocr:
+        if policy.get("image_ocr") != "bool" or read(sql, """
+            SELECT to_json(EXISTS (
+                SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
+                    ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+                WHERE a.attrelid='public.privacy_key_policy'::regclass
+                AND a.attname='image_ocr' AND a.attnotnull
+                AND pg_get_expr(d.adbin,d.adrelid)='false'
+            ))""") is not True:
+            raise ValueError("invalid image_ocr schema")
+    elif "image_ocr" in policy:
+        raise ValueError("unexpected image_ocr column")
 
 
 def scan(sql, secret, name):
@@ -175,7 +195,7 @@ def snapshot(sql, secret: bytes) -> dict:
     if len(history) != len(entries):
         raise ValueError("duplicate migration names")
     stage = stage_for(history)
-    check_schema(sql, stage)
+    check_schema(sql, stage, OCR_MIGRATION in history)
     tables = {n: scan(sql, secret, n) for n in TABLES}
     result = {"stage": stage, "migrations": history, "tables": tables}
     if stage == "after":
@@ -191,8 +211,8 @@ def snapshot(sql, secret: bytes) -> dict:
 
 
 def verify(before, after):
-    if after["stage"] != "after" or MEDIA_MIGRATION not in after["migrations"]:
-        raise ValueError("missing RC13 migrations")
+    if after["stage"] != "after" or OCR_MIGRATION not in after["migrations"]:
+        raise ValueError("missing RC15 migrations")
     for data in (before, after):
         if stage_for(data["migrations"]) != data["stage"]:
             raise ValueError("wrong migration stage")

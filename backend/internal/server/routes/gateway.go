@@ -47,7 +47,8 @@ func RegisterGatewayRoutes(
 			}
 		}
 		privstats.SetEnhancedAvailable(cfg.Gateway.PrivacyModelDir != "")
-		protect = middleware.PrivacyWithPolicy(engine, privstats.ResolvePolicy)
+		privstats.SetImageOCRAvailable(privacy.ImageOCRAvailable())
+		protect = middleware.PrivacyWithMediaPolicy(engine, privstats.ResolveMediaPolicy)
 		r.Use(middleware.PrivacyResponse())
 	}
 	bodyMemoryBudget := pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)

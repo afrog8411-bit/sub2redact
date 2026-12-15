@@ -37,6 +37,8 @@ class SwitchTests(unittest.TestCase):
                 self.reject.remove(self.running)
                 raise h.Failure('unhealthy')
 
+            return {'image_ocr_available':self.running==self.old}
+
         def snapshot(*args):
             return dict(stage=self.stage, migrations={}, tables={})
 
@@ -76,6 +78,14 @@ class SwitchTests(unittest.TestCase):
         with self.assertRaisesRegex(h.Failure,'remains paused'):
             self.deploy(first=True)
         self.assertTrue(self.paused and self.stopped())
+
+    def test_ocr_cannot_be_downgraded(self):
+        snapshot=dict(stage='after',migrations={h.audit.OCR_MIGRATION:'hash'},tables={})
+        with patch.object(h.audit,'snapshot',return_value=snapshot), patch.object(h.audit,'read',return_value=False):
+            with self.assertRaisesRegex(h.Failure,'restored'):
+                self.deploy()
+        self.confirm(self.old)
+        self.assertFalse(self.paused)
 
     def test_verified_rollback(self):
         self.reject.add(self.new)

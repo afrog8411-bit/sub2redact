@@ -2,18 +2,18 @@
 
 本分支基于 Sub2API v0.2.29，为所有 Key 默认开启 Magpie 文本规则。支持 Chat Completions、Responses 和 Messages 的已验证字段、流式响应、工具参数扫描与完整历史 WebSocket 请求。可在隐私中心按 Key 选择本地 AstrLink Guard 增强中文识别。升级前请核对模型目录和词表，首次启动决定旧 Key 的默认继承策略。
 
-**RC14 是隔离环境候选版，尚未部署到生产。** 站长承诺不人工查看对话、代码及回复。服务器会接触原文，规则和模型都可能漏检。开源和运行程序自报的摘要无法独立证明运营者履约。希望原文留在本机的用户可先使用 [Magpie 官方客户端](https://github.com/yetone/Magpie/releases/latest) 并用虚构信息验证实际出站。
+**RC15 是隔离环境候选版，尚未部署到生产。** 站长承诺不人工查看对话、代码及回复。服务器会接触原文，规则和模型都可能漏检。开源和运行程序自报的摘要无法独立证明运营者履约。希望原文留在本机的用户可先使用 [Magpie 官方客户端](https://github.com/yetone/Magpie/releases/latest) 并用虚构信息验证实际出站。
 
 | 目标 | 从这里开始 |
 | --- | --- |
-| 从 Sub2API v0.2.29 升级 | [Linux 切换、回退和连接处理](tools/privacy-proof/handoff.md) · [切换验单](tools/privacy-proof/rc14-smoke.json) · [图片与 Gemini 对照](tools/privacy-proof/rc14-media.json) |
+| 从 Sub2API v0.2.29 升级 | [Linux 切换、回退和连接处理](tools/privacy-proof/handoff.md) · [切换验单](tools/privacy-proof/rc15-smoke.json) · [图片与 Gemini 对照](tools/privacy-proof/rc15-media.json) |
 | 管理自己的密钥 | 登录后从 `/keys` 进入对应密钥，或从 `/privacy` 查看本人七天统计及保护模式。 |
 | 查看站长承诺和运行摘要 | `/privacy-proof` 展示服务端自报信息、历史隔离验单及本地脱敏工具下载入口。 |
 | 接入客户端 | [支持范围](tools/privacy-proof/client-matrix.md) 包含 Codex、Claude Code 与 [Cursor 验收边界](tools/privacy-proof/cursor-compatibility.md)。 |
 | 安装或升级 | [运行包安装说明](tools/privacy-proof/RELEASE.md) · [从源码构建、部署与回滚](tools/privacy-proof/chat-pilot.md)。必须使用本分支的镜像和固定加密密钥。 |
 | 核验结果 | [开发与交付记录](docs/DEVELOPMENT_PROGRESS.md) · [质量](tools/privacy-proof/quality.md) · [性能](tools/privacy-proof/performance.md) · [留存检查](tools/privacy-proof/retention-matrix.md) |
 
-受保护请求只开放已适配的文本、受限工具结构、受限 JSON Schema 和计数路径。[RC14 支持同步图片生成与编辑、图片与文件附件及部分 Gemini 原生请求](tools/privacy-proof/media.md)。只对消息正文和图片提示词做文本脱敏。图片和文件附件原样转发，含文件名、元数据和文本文件内容。不支持的引用、隐式历史和未知生成协议会被拒绝。增强模式每请求最多扫描 8 KiB、64 个不同字段，面向短文本。超限或检测不可用时不会降级成原文转发。
+受保护请求只开放已适配的文本、受限工具结构、受限 JSON Schema 和计数路径。[RC15 支持同步图片生成与编辑、图片与文件附件及部分 Gemini 原生请求](tools/privacy-proof/media.md)。默认对消息正文和图片提示词脱敏。可在隐私中心按 Key 开启 [Magpie 图片 OCR](tools/privacy-proof/ocr-install.md)，每实例最多同时处理 10 张图片。关闭时图片不处理。文件附件、人脸和元数据不在 OCR 保护范围。不支持的引用、隐式历史和未知生成协议会被拒绝。增强模式每请求最多扫描 8 KiB、64 个不同字段，面向短文本。超限或检测不可用时不会降级成原文转发。
 
 ## 上游和许可
 

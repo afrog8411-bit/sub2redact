@@ -134,6 +134,18 @@ func PrivacyWithEngine(engine *privacy.Engine) gin.HandlerFunc { return PrivacyW
 type PolicyResolver func(context.Context, int64, int64) (string, int64, error)
 
 func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.HandlerFunc {
+	if resolve == nil {
+		return PrivacyWithMediaPolicy(engine, nil)
+	}
+	return PrivacyWithMediaPolicy(engine, func(ctx context.Context, uid, kid int64) (string, int64, bool, error) {
+		mode, version, err := resolve(ctx, uid, kid)
+		return mode, version, false, err
+	})
+}
+
+type MediaPolicyResolver func(context.Context, int64, int64) (string, int64, bool, error)
+
+func PrivacyWithMediaPolicy(engine *privacy.Engine, resolve MediaPolicyResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		protocol := privacyProtocol(c)
 		if protocol == "" {
@@ -205,8 +217,9 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 		mode, version := "standard", int64(0)
 		if resolve != nil {
 			var resolveErr error
+			var ocr bool
 			ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
-			mode, version, resolveErr = resolve(ctx, userID, keyID)
+			mode, version, ocr, resolveErr = resolve(ctx, userID, keyID)
 			// Check before cancel: a resolver may return a stale success after its deadline.
 			deadline, _ := ctx.Deadline()
 			expired := ctx.Err() != nil || !time.Now().Before(deadline)
@@ -214,6 +227,10 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			if resolveErr != nil || expired {
 				reject(503, "privacy_unavailable")
 				return
+			}
+			if ocr {
+				req = req.WithContext(privacy.WithImageOCR(req.Context()))
+				c.Request = req
 			}
 		}
 		if isImage {
@@ -229,6 +246,15 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			x, err = engine.PrepareContext(req.Context(), protocol, raw, userID, keyID)
 		} else {
 			x, err = engine.PreparePolicyContext(req.Context(), protocol, raw, userID, keyID, mode, version)
+		}
+		if errors.Is(err, privacy.ErrImageUnread) {
+			reject(422, "privacy_image_unreadable")
+			return
+		}
+		if errors.Is(err, privacy.ErrOCRBusy) {
+			c.Header("Retry-After", "1")
+			reject(503, "privacy_ocr_busy")
+			return
 		}
 		if errors.Is(err, privacy.ErrUnavailable) {
 			reject(503, "privacy_unavailable")

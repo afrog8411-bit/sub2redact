@@ -83,6 +83,9 @@ func (e *Engine) PrepareImageContext(ctx context.Context, body []byte, contentTy
 	if _, err = p.scan(prompt); err != nil {
 		return nil, "", nil, err
 	}
+	if err = r.checkImages(p); err != nil {
+		return nil, "", nil, err
+	}
 	replace := p.replacer()
 	if model, ok := r.fields["model"].(string); ok {
 		if _, err = replace.mask(model, true); err != nil {

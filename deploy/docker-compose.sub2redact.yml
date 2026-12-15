@@ -6,6 +6,7 @@ services:
       dockerfile: Dockerfile
       args:
         COMMIT: ${SUB2REDACT_COMMIT:-unknown}
+        INSTALL_OCR: "true"
     container_name: sub2redact-gateway
     stop_grace_period: ${SUB2REDACT_STOP_GRACE:-240s}
     ports: !override

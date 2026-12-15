@@ -1,0 +1,1 @@
+ALTER TABLE privacy_key_policy ADD COLUMN image_ocr BOOLEAN NOT NULL DEFAULT FALSE;

@@ -137,6 +137,16 @@ func (n *nativeRequest) geminiValue(kind string, v gjson.Result, depth int) (any
 		if err != nil {
 			return nil, err
 		}
+		if n.ocr != nil && strings.HasPrefix(strings.ToLower(media), "image/") {
+			if field == "fileUri" {
+				return nil, ErrImageUnread
+			}
+			data, media, err = n.imageBase64(data, media)
+			if err != nil {
+				return nil, err
+			}
+			file = protocolLiteral(data)
+		}
 		result := map[string]any{"mimeType": protocolLiteral(media), field: file}
 		if name := m["displayName"]; name.Exists() {
 			result["displayName"], err = n.readAttachment("attachmentName", name)

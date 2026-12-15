@@ -134,6 +134,13 @@ func (n *nativeRequest) readAttachment(kind string, v gjson.Result) (any, error)
 		}
 		return n.opaqueFile(s)
 	case "imageDataURL", "fileData":
+		if kind == "imageDataURL" && n.ocr != nil {
+			if err := n.addAttachment(len(s)); err != nil {
+				return nil, err
+			}
+			checked, err := n.imageURL(s)
+			return protocolLiteral(checked), err
+		}
 		if kind == "imageDataURL" && attachmentHTTPS(s) {
 			return n.opaqueFile(s)
 		}
@@ -157,6 +164,9 @@ func (n *nativeRequest) readAttachment(kind string, v gjson.Result) (any, error)
 		return nil, err
 	}
 	if len(m) == 2 && m["type"].Str == "url" && attachmentHTTPS(m["url"].Str) {
+		if kind == "imageSource" && n.ocr != nil {
+			return nil, ErrImageUnread
+		}
 		ref, err := n.opaqueFile(m["url"].Str)
 		return map[string]any{"type": protocolLiteral("url"), "url": ref}, err
 	}
@@ -166,6 +176,16 @@ func (n *nativeRequest) readAttachment(kind string, v gjson.Result) (any, error)
 	}
 	if !(typ == "base64" && attachmentBase64(data) || kind == "documentSource" && typ == "text" && media == "text/plain") {
 		return nil, ErrUnsupported
+	}
+	if kind == "imageSource" && n.ocr != nil {
+		if err = n.addAttachment(len(data)); err != nil {
+			return nil, err
+		}
+		data, media, err = n.imageBase64(data, media)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": protocolLiteral(typ), "media_type": protocolLiteral(media), "data": protocolLiteral(data)}, nil
 	}
 	file, err := n.opaqueFile(data)
 	return map[string]any{"type": protocolLiteral(typ), "media_type": protocolLiteral(media), "data": file}, err

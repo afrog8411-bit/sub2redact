@@ -111,8 +111,8 @@ FROM ${POSTGRES_IMAGE} AS pg-client
 # Stage 4: Final Runtime Image
 # -----------------------------------------------------------------------------
 # Optional BuildKit named context. Leave it empty for normal online builds.
-# A local Alpine mirror must include the signed main/$arch/APKINDEX.tar.gz
-# and the referenced packages. The distribution's trust keys stay unchanged.
+# A local Alpine mirror needs signed indexes and packages under main/$arch
+# and community/$arch. See tools/privacy-proof/ocr-install.md.
 FROM scratch AS runtime-apk
 
 FROM ${ALPINE_IMAGE}
@@ -124,10 +124,18 @@ LABEL description="Sub2Redact privacy gateway based on Sub2API"
 LABEL org.opencontainers.image.source="https://github.com/afrog8411-bit/sub2redact"
 
 # Install runtime dependencies
+ARG INSTALL_OCR=true
 RUN --mount=type=bind,from=runtime-apk,target=/run/runtime-apk,ro \
     set -eu; set --; \
+    case "$INSTALL_OCR" in true|false) ;; *) echo "INSTALL_OCR must be true or false" >&2; exit 1 ;; esac; \
     if [ -d /run/runtime-apk/main ]; then \
         set -- --no-network --repositories-file /dev/null --repository /run/runtime-apk/main; \
+        if [ "$INSTALL_OCR" = true ]; then \
+            set -- "$@" --repository /run/runtime-apk/community; \
+        fi; \
+    fi; \
+    if [ "$INSTALL_OCR" = true ]; then \
+        set -- "$@" tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-chi_sim; \
     fi; \
     apk add --no-cache "$@" \
     ca-certificates \
@@ -138,8 +146,13 @@ RUN --mount=type=bind,from=runtime-apk,target=/run/runtime-apk,ro \
     lz4-libs \
     krb5-libs \
     libldap \
-    libedit \
-    && rm -rf /var/cache/apk/*
+    libedit; \
+    if [ "$INSTALL_OCR" = true ]; then \
+        langs="$(tesseract --list-langs)"; \
+        echo "$langs" | grep -Fx eng; \
+        echo "$langs" | grep -Fx chi_sim; \
+    fi; \
+    rm -rf /var/cache/apk/*
 
 # Copy pg_dump and psql from the same postgres image used in docker-compose
 # This ensures version consistency between backup tools and the database server

@@ -66,7 +66,7 @@ def ready(port, sha):
                 build=public(port,'/api/v1/privacy/build')
                 require(build and build.get('code')==0 and build['data']['binary_sha256']==sha,
                         'protected build digest mismatch')
-                return
+                return build['data']
         except OSError:
             pass
         time.sleep(.2)
@@ -134,13 +134,19 @@ def switch(link, target, expected, ctl, service, sql, *, drain=180, first=False,
         point(link,target)
         def launch(path,sha):
             service.start()
-            ready(port,sha)
+            build=ready(port,sha)
             service.confirm(path)
             state=control(ctl)
             require(state['paused'] and not state['active'] and not state['streams']
                     and state['target_port']==port,'entry is not isolated')
             after=audit.snapshot(sql,secret)
             audit.verify(before,after)
+            if audit.OCR_MIGRATION in after['migrations']:
+                # An older server ignores this persisted opt-in. Never route
+                # protected uploads there, including during automatic rollback.
+                disabled=audit.read(sql,"SELECT to_json(NOT EXISTS (SELECT 1 FROM public.privacy_key_policy WHERE image_ocr))")
+                require(disabled is True or build.get('image_ocr_available') is True,
+                        'existing keys require image OCR; gate paused')
             return after
         try:
             after=launch(target,expected)

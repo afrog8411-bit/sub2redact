@@ -53,8 +53,9 @@ describe('Privacy center', () => {
     const notice = view.get('[role="note"]')
     expect(notice.text()).toContain('only message text and image prompts')
     expect(notice.text()).toContain('still redact the message text when you attach images or files')
-    expect(notice.text()).toContain('Images and attachments go to the model provider unchanged')
-    expect(notice.text()).toContain('text in images, text file contents, filenames and metadata')
+    expect(notice.text()).toContain('Image OCR is optional per API key and off by default')
+    expect(notice.text()).toContain('Requests with remote or unreadable images are rejected')
+    expect(notice.text()).toContain('Text file contents, filenames and metadata')
     expect(notice.text()).toContain('not 100% reliable')
     expect(notice.text()).toContain('prompt cache hits')
     expect(notice.get('a').attributes('href')).toBe('/privacy-proof')
@@ -80,6 +81,7 @@ describe('Privacy center', () => {
       .mockResolvedValue({ data: { keys: [other, { ...key, mode: 'enhanced', version: 4 }], enhanced_available: true } })
     const view = render()
     await flushPromises()
+    expect(view.find('[role=switch]').exists()).toBe(false)
     expect(view.text()).toContain('server-side rules')
     expect(view.text()).toContain('8 KiB')
     expect(view.text()).toContain('64 distinct scanned fields')
@@ -92,6 +94,30 @@ describe('Privacy center', () => {
     await group.get('[aria-pressed="false"]').trigger('click')
     await flushPromises()
     expect(put).toHaveBeenLastCalledWith('/privacy/policies/17', { mode: 'standard', version: 4 }, { signal: expect.any(AbortSignal) })
+  })
+
+  it('toggles OCR independently and allows disabling it during an outage', async () => {
+    const other = { ...key, id: 8, image_ocr: false }
+    const snapshot = (on: boolean, version: number, available: boolean) => ({ data: {
+      keys: [{ ...key, mode: 'enhanced', version, image_ocr: on }, other],
+      enhanced_available: true, image_ocr_available: available
+    } })
+    policies.mockResolvedValueOnce(snapshot(false, 3, true))
+      .mockResolvedValueOnce(snapshot(true, 4, false))
+      .mockResolvedValueOnce(snapshot(false, 5, false))
+    const view = render()
+    await flushPromises()
+    expect(view.findAll('[role=switch]').map(el => el.attributes('aria-checked'))).toEqual(['false', 'false'])
+    await view.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(put).toHaveBeenCalledWith('/privacy/policies/17', { mode: 'enhanced', version: 3, image_ocr: true }, { signal: expect.any(AbortSignal) })
+    expect(view.findAll('[role=switch]')).toHaveLength(1)
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    await view.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(put).toHaveBeenLastCalledWith('/privacy/policies/17', { mode: 'enhanced', version: 4, image_ocr: false }, { signal: expect.any(AbortSignal) })
+    expect(view.find('[role=switch]').exists()).toBe(false)
+    view.unmount()
   })
 
   it('isolates the linked key even with duplicate names and updates the target without extra requests', async () => {

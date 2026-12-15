@@ -62,6 +62,7 @@ func (x *Exchange) Restore(s string) string {
 }
 
 type scanner struct {
+	ocr     *imageScan
 	ctx     context.Context
 	tokens  map[string]string
 	x       *Exchange
@@ -252,6 +253,9 @@ func (e *Engine) newScanner(ctx context.Context, protocol string, bodySize int, 
 	if p.detect != nil {
 		p.ctx = withMemoScope(p.ctx, p.scope)
 		p.ctx = context.WithValue(p.ctx, modelKindsKey{}, map[string]string{})
+	}
+	if ctx.Value(ocrPolicyKey{}) == true {
+		p.ocr = &imageScan{memo: make(map[[32]byte]checkedImage), used: make(map[string]string), run: magpie.MaskImage}
 	}
 	return &p, nil
 }

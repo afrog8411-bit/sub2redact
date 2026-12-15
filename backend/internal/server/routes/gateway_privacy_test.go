@@ -17,7 +17,7 @@ func expectPrivacyPolicies(t *testing.T, count int) sqlmock.Sqlmock {
 	m.MatchExpectationsInOrder(false)
 	m.ExpectExec("DELETE FROM privacy_daily_stats").WillReturnResult(sqlmock.NewResult(0, 0))
 	for range count {
-		m.ExpectQuery("SELECT COALESCE").WithArgs(int64(17), int64(11)).WillReturnRows(sqlmock.NewRows([]string{"mode", "version"}).AddRow("standard", 0))
+		m.ExpectQuery("SELECT COALESCE").WithArgs(int64(17), int64(11)).WillReturnRows(sqlmock.NewRows([]string{"mode", "version", "image_ocr"}).AddRow("standard", 0, false))
 	}
 	stop := privstats.Start(db)
 	t.Cleanup(func() { stop(); require.NoError(t, m.ExpectationsWereMet()); db.Close() })

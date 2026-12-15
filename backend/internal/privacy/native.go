@@ -564,6 +564,11 @@ type nativeMatcher struct {
 
 func (p *scanner) replacer() *nativeMatcher {
 	r := &nativeMatcher{p: p, used: make(map[string]string), budget: 64 << 20, remaining: MaxChatBytes}
+	if p.ocr != nil {
+		for tag, value := range p.ocr.used {
+			r.used[tag] = value
+		}
+	}
 	for k := range p.tokens {
 		r.buckets[k[0]] = append(r.buckets[k[0]], k)
 	}

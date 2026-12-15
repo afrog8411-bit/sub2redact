@@ -1376,10 +1376,13 @@ const apiKeys = ref<ApiKey[]>([])
 const { session, policies, policyLoading, refreshPolicies } = useKeyPolicies()
 const policyLabel = (id: number) => {
   if (policyLoading.value) return t('common.loading')
-  const mode = policies.value?.byId.get(id)?.mode
-  if (!mode) return t('privacyCenter.policyUnknown')
-  if (mode === 'enhanced' && !policies.value?.enhancedAvailable) return t('privacyCenter.enhancedOffline')
-  return t(`privacyCenter.${mode}`)
+  const key = policies.value?.byId.get(id)
+  if (!key) return t('privacyCenter.policyUnknown')
+  const mode = key.mode === 'enhanced' && !policies.value?.enhancedAvailable ? 'enhancedOffline' : key.mode
+  const label = t(`privacyCenter.${mode}`)
+  if (key.image_ocr === undefined) return label
+  const state = key.image_ocr ? (policies.value?.imageOcrAvailable ? 'imageOcrOn' : 'imageOcrOffline') : 'imageOcrOff'
+  return `${label} · ${t(`privacyCenter.${state}`)}`
 }
 const selectedIds = ref<number[]>([])
 const showBulkEditModal = ref(false)

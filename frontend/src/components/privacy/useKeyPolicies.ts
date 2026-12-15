@@ -9,10 +9,12 @@ export interface KeyPolicy {
   name: string
   mode: Mode
   version: number
+  image_ocr?: boolean
 }
 interface Policies {
   keys: KeyPolicy[]
   enhanced_available: boolean
+  image_ocr_available?: boolean
 }
 
 function parsePolicies(data: Policies) {
@@ -23,9 +25,9 @@ function parsePolicies(data: Policies) {
         typeof key.name !== 'string' || !modes.includes(key.mode) ||
         !Number.isSafeInteger(key.version) || key.version < 0 ||
         (key.mode === 'enhanced' && key.version === 0)) return
-    byId.set(key.id, key)
+    byId.set(key.id, { ...key, image_ocr: typeof key.image_ocr === 'boolean' ? key.image_ocr : undefined })
   }
-  return { byId, enhancedAvailable: data.enhanced_available }
+  return { byId, enhancedAvailable: data.enhanced_available, imageOcrAvailable: data.image_ocr_available === true }
 }
 
 function accountChanged(event: StorageEvent, userId: number) {

@@ -71,6 +71,9 @@
             <p v-if="!policies.enhancedAvailable" class="text-amber-700 dark:text-amber-400">
               {{ t('privacyCenter.enhancedUnavailable') }}
             </p>
+            <p v-if="!policies.imageOcrAvailable && visiblePolicies.some(key => key.image_ocr)" class="text-amber-700 dark:text-amber-400">
+              {{ t('privacyCenter.imageOcrUnavailable') }}
+            </p>
             <ul class="max-h-80 divide-y divide-gray-100 overflow-y-auto dark:divide-dark-700">
               <li v-for="key in visiblePolicies" :key="key.id" class="flex flex-wrap items-center justify-between gap-2 py-2"
                 :class="{ 'rounded-lg bg-primary-50 px-3 dark:bg-primary-900/20': hasTarget }">
@@ -86,6 +89,16 @@
                     {{ t(`privacyCenter.${mode}`) }}
                   </button>
                 </div>
+                <button v-if="key.image_ocr === true || (policies.imageOcrAvailable && key.image_ocr === false)"
+                  type="button" role="switch" :aria-checked="key.image_ocr" :aria-describedby="`policy-${key.id}`"
+                  class="group flex min-h-10 items-center gap-2 rounded-lg px-2 font-medium focus-visible:outline-primary-500 disabled:opacity-60"
+                  :disabled="policyBusy" @click="savePolicy(key, key.mode, !key.image_ocr)">
+                  {{ t('privacyCenter.imageOcr') }}
+                  <span aria-hidden="true" class="rounded-full p-0.5 w-9"
+                    :class="key.image_ocr ? 'bg-teal-600' : 'bg-gray-400 dark:bg-gray-600'">
+                    <span class="block h-4 w-4 rounded-full bg-white motion-safe:transition-transform" :class="{ 'translate-x-4': key.image_ocr }" />
+                  </span>
+                </button>
               </li>
             </ul>
           </template>
@@ -177,14 +190,17 @@ function reloadPolicies() {
   void refreshPolicies()
 }
 
-async function savePolicy(key: KeyPolicy, mode: Mode) {
+async function savePolicy(key: KeyPolicy, mode: Mode, imageOcr?: boolean) {
   const signal = session.value
-  if (!signal || signal.aborted || policyBusy.value || key.mode === mode ||
-      policies.value?.byId.get(key.id) !== key || (mode === 'enhanced' && !policies.value.enhancedAvailable)) return
+  const current = policies.value
+  if (!signal || signal.aborted || policyBusy.value || current?.byId.get(key.id) !== key) return
+  if (imageOcr === undefined) {
+    if (key.mode === mode || (mode === 'enhanced' && !current.enhancedAvailable)) return
+  } else if (key.image_ocr === undefined || key.image_ocr === imageOcr || (imageOcr && !current.imageOcrAvailable)) return
   savingId.value = key.id
   saveError.value = undefined
   try {
-    await apiClient.put(`/privacy/policies/${key.id}`, { mode, version: key.version }, { signal })
+    await apiClient.put(`/privacy/policies/${key.id}`, { mode, version: key.version, ...(imageOcr === undefined ? {} : { image_ocr: imageOcr }) }, { signal })
   } catch (error) {
     if (signal.aborted) return
     saveError.value = (error as { status?: number })?.status === 409 ? 'policyConflict' : 'policySaveFailed'

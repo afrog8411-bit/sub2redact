@@ -1,5 +1,11 @@
 # Sub2Redact 候选版交付与验收
 
+## RC15 按密钥启用图片 OCR
+
+[使用与部署](../tools/privacy-proof/ocr-install.md) · [10 路 OCR 实测](../tools/privacy-proof/rc15-ocr.json) · [默认兼容性](../tools/privacy-proof/rc15-media.json) · [升级与回退](../tools/privacy-proof/rc15-smoke.json)
+
+复用 Magpie v0.1.6462 的图片识别和遮挡实现，使用 Tesseract 中英文语言包，不依赖付费模型。默认关闭。单实例最多 10 个 OCR 任务，单图与所有在途图片另有像素预算。数据库迁移 257，合计 312 项。隔离测试包含开关切换、同时上传 10 张图、过载拒绝和计费对账，未启用生产流量。
+
 ## RC14 仅对正文及图片提示词脱敏
 
 [最新处理范围](../tools/privacy-proof/media.md) · [实测对照](../tools/privacy-proof/rc14-media.json) · [切换演练](../tools/privacy-proof/rc14-smoke.json)

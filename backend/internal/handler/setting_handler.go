@@ -8,6 +8,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/Wei-Shaw/sub2api/internal/privacy"
 	"github.com/Wei-Shaw/sub2api/internal/privproof"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -26,6 +27,7 @@ type SettingHandler struct {
 // never open a file, hash the binary or echo any data from the receipt.
 func (h *SettingHandler) PrivacyBuild(path string) gin.HandlerFunc {
 	proof := privproof.Snapshot(h.commit, path)
+	proof.ImageOCRAvailable = privacy.ImageOCRAvailable()
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		response.Success(c, proof)

@@ -20,10 +20,11 @@ const maxReceipt = 128 << 10
 var revision = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 type Build struct {
-	Commit string `json:"commit"`
-	Digest string `json:"binary_sha256"`
-	Match  bool   `json:"receipt_match"`
-	Tested string `json:"tested_utc"`
+	ImageOCRAvailable bool   `json:"image_ocr_available,omitempty"`
+	Commit            string `json:"commit"`
+	Digest            string `json:"binary_sha256"`
+	Match             bool   `json:"receipt_match"`
+	Tested            string `json:"tested_utc"`
 }
 
 // Snapshot is called once at startup. A deployment with no receipt or an

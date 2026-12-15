@@ -48,8 +48,9 @@ func UpdatePrivacyPolicy(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Mode    string `json:"mode"`
-		Version *int64 `json:"version"`
+		Mode     string          `json:"mode"`
+		ImageOCR json.RawMessage `json:"image_ocr"`
+		Version  *int64          `json:"version"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
 	decoder.DisallowUnknownFields()
@@ -57,7 +58,12 @@ func UpdatePrivacyPolicy(c *gin.Context) {
 		response.BadRequest(c, "Invalid privacy policy")
 		return
 	}
-	key, err := privstats.SavePolicy(c.Request.Context(), uid, id, body.Mode, *body.Version)
+	var imageOCR *bool
+	if body.ImageOCR != nil && (json.Unmarshal(body.ImageOCR, &imageOCR) != nil || imageOCR == nil) {
+		response.BadRequest(c, "Invalid image OCR choice")
+		return
+	}
+	key, err := privstats.SaveMediaPolicy(c.Request.Context(), uid, id, body.Mode, *body.Version, imageOCR)
 	switch {
 	case err == nil:
 		response.Success(c, key)
@@ -67,6 +73,8 @@ func UpdatePrivacyPolicy(c *gin.Context) {
 		response.NotFound(c, "API key not found")
 	case errors.Is(err, privstats.ErrPolicyConflict):
 		response.Error(c, http.StatusConflict, "Privacy policy changed. Refresh and try again.")
+	case errors.Is(err, privstats.ErrImageOCRUnavailable):
+		response.Error(c, http.StatusServiceUnavailable, "Image OCR unavailable")
 	case errors.Is(err, privstats.ErrEnhancedUnavailable):
 		response.Error(c, http.StatusServiceUnavailable, "Enhanced privacy unavailable")
 	default:

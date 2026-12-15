@@ -24,7 +24,9 @@ class FakeSQL:
             for n, cols in audit.PRIVACY.items():
                 self.schema[n] = dict.fromkeys(cols.split(), "int8")
             self.schema["privacy_key_policy"]["#pk"] = "key_id"
+            self.schema["privacy_key_policy"]["image_ocr"] = "bool"
         self.queries = []
+        self.valid_ocr = True
         self.changed = None
 
     def __call__(self, query):
@@ -33,6 +35,8 @@ class FakeSQL:
             return json.dumps(self.history)
         if "schema_columns" in query:
             return json.dumps(self.schema)
+        if "JOIN pg_attrdef" in query:
+            return json.dumps(self.valid_ocr)
         if "SELECT to_json(NOT EXISTS" in query:
             return "true"
         name = re.search(r"FROM public\.(\w+) AS r", query)[1]
@@ -60,13 +64,32 @@ class AuditTest(unittest.TestCase):
 
     def test_rc12_upgrade(self):
         sql = FakeSQL("after")
-        sql.history = [row for row in sql.history if row[0] != audit.MEDIA_MIGRATION]
+        sql.history = [row for row in sql.history if row[0] not in (audit.MEDIA_MIGRATION, audit.OCR_MIGRATION)]
+        del sql.schema["privacy_key_policy"]["image_ocr"]
         baseline = audit.snapshot(sql, SECRET)
         self.assertEqual(len(baseline["migrations"]), 310)
-        self.assertEqual(len(self.after["migrations"]), 311)
+        self.assertEqual(len(self.after["migrations"]), 312)
         self.assertTrue(audit.verify(baseline, self.after))
-        with self.assertRaisesRegex(ValueError, "missing RC13"):
+        with self.assertRaisesRegex(ValueError, "missing RC15"):
             audit.verify(baseline, baseline)
+
+    def test_rc13_upgrade_and_ocr_schema(self):
+        sql = FakeSQL("after")
+        sql.history = [row for row in sql.history if row[0] != audit.OCR_MIGRATION]
+        with self.assertRaisesRegex(ValueError, "unexpected image_ocr"):
+            audit.snapshot(sql, SECRET)
+        del sql.schema["privacy_key_policy"]["image_ocr"]
+        baseline = audit.snapshot(sql, SECRET)
+        self.assertEqual(len(baseline["migrations"]), 311)
+        self.assertTrue(audit.verify(baseline, self.after))
+        sql = FakeSQL("after")
+        sql.valid_ocr = False
+        with self.assertRaisesRegex(ValueError, "image_ocr"):
+            audit.snapshot(sql, SECRET)
+        sql = FakeSQL("after")
+        sql.history = [row for row in sql.history if row[0] != audit.MEDIA_MIGRATION]
+        with self.assertRaisesRegex(ValueError, "partial"):
+            audit.snapshot(sql, SECRET)
 
     def test_migration_errors(self):
         for change in ("partial", "new", "tamper", "duplicate"):
@@ -92,6 +115,7 @@ class AuditTest(unittest.TestCase):
 
     def test_missing_schema(self):
         for table, field in (("account_groups", "#pk"), ("users", "password_hash"), ("privacy_key_policy", "version"),
+                             ("privacy_key_policy", "image_ocr"),
                              ("groups", "image_account_ids"), ("api_keys", "quota_used")):
             sql = FakeSQL("after")
             del sql.schema[table][field]

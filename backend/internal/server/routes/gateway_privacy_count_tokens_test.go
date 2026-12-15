@@ -228,7 +228,7 @@ func testPrivacyCountTokensProvider(t *testing.T, platform string) {
 	policies := expectPrivacyPolicies(t, len(paths)*4)
 	policies.ExpectExec("INSERT INTO privacy_daily_stats").WithArgs(countTokensStats{}).WillReturnResult(sqlmock.NewResult(0, 2))
 	for range paths {
-		policies.ExpectQuery("SELECT COALESCE").WithArgs(int64(18), int64(12)).WillReturnRows(sqlmock.NewRows([]string{"mode", "version"}).AddRow("standard", 0))
+		policies.ExpectQuery("SELECT COALESCE").WithArgs(int64(18), int64(12)).WillReturnRows(sqlmock.NewRows([]string{"mode", "version", "image_ocr"}).AddRow("standard", 0, false))
 	}
 	for _, path := range paths {
 		post(path, `{"model":"allowed"}`, "client-fixture", 422, "privacy_unsupported")
