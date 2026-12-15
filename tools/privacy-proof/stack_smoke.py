@@ -1,9 +1,11 @@
 """Windows or Linux: python tools/privacy-proof/stack_smoke.py [path/to/sub2redact-rc.exe]."""
 import contextlib
 import datetime
+import gzip
 import hashlib
 import claude_probe
 import codex_probe
+import stack_programming
 from concurrent.futures import ThreadPoolExecutor
 import re
 import http.client
@@ -50,11 +52,14 @@ class Echo(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers['Content-Length']))
         self.server.calls.append((self.path, raw, str(self.headers)))
         if getattr(self.server, 'fail_once', False):
-            self.server.fail_once = False
-            self.send_response(503)
+            code = self.server.fail_once
+            self.server.fail_once = None
+            self.send_response(code)
+            if code == 429:
+                self.send_header('Retry-After','10')
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
-            self.wfile.write(b'{"error":{"message":"temporary synthetic service failure"}}')
+            self.wfile.write(b'{"error":{"message":"stack-smoke-upstream-error@example.invalid"}}')
             return
         if self.path == '/v1/responses':
             if hasattr(self.server, 'goal_fixture'):
@@ -77,6 +82,12 @@ class Echo(http.server.BaseHTTPRequestHandler):
             emit('output_item.done',output_index=0,item=item)
             response.update(output=[item],status='completed',usage=dict(input_tokens=12,output_tokens=3,total_tokens=15))
             emit('completed',response=response)
+            return
+        if self.path.partition('?')[0] == '/v1/messages/count_tokens':
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"input_tokens":73}')
             return
         if self.path.partition('?')[0] == '/v1/messages':
             tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['messages']))
@@ -114,6 +125,8 @@ class Echo(http.server.BaseHTTPRequestHandler):
             return
         if self.path != '/v1/chat/completions':
             return self.send_error(404)
+        if stack_programming.respond(self, raw, MODEL, EMAIL):
+            return
         messages = json.loads(raw)['messages']
         text = messages[-1]['content']
         result = dict(id='chatcmpl-smoke', object='chat.completion', model=MODEL,
@@ -138,12 +151,16 @@ class Echo(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def request(port, path, key=None, text=EMAIL, expected=200, payload=None):
+def request(port, path, key=None, text=EMAIL, expected=200, payload=None, metadata=None, compressed=False):
     with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=10)) as client:
         if key:
             body = payload or dict(model=MODEL, messages=[dict(role='user', content='Echo ' + text)])
-            client.request('POST', path, json.dumps(body), {'Content-Type': 'application/json',
-                                                           'Authorization': 'Bearer ' + key})
+            headers = {'Content-Type':'application/json', 'Authorization':'Bearer '+key, **(metadata or {})}
+            wire = json.dumps(body).encode()
+            if compressed:
+                wire = gzip.compress(wire)
+                headers['Content-Encoding'] = 'gzip'
+            client.request('POST', path, wire, headers)
         else:
             client.request('GET', path)
         response = client.getresponse()
@@ -162,6 +179,76 @@ def request(port, path, key=None, text=EMAIL, expected=200, payload=None):
                 code='unknown'
             raise RuntimeError(f'{path} HTTP {response.status} {code}')
         return json.loads(data)
+
+
+def verify_public_build(port, binary, proof_source=None):
+    with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=10)) as client:
+        client.request('GET', '/api/v1/privacy/build')
+        response = client.getresponse()
+        check(response.status == 200 and response.getheader('Cache-Control') == 'no-store',
+              'public build metadata missing or cacheable')
+        body = json.loads(response.read())
+    data = body.get('data')
+    check(body.get('code') == 0 and isinstance(data, dict) and
+          set(data) == {'binary_sha256','commit','receipt_match','tested_utc'}, 'public build fields')
+    with binary.open('rb') as f:
+        check(data['binary_sha256'] == hashlib.file_digest(f,'sha256').hexdigest(), 'running digest differs')
+    check(data['commit'] == '' or re.fullmatch('[0-9a-f]{40}', data['commit']), 'invalid build revision')
+    if proof_source:
+        source = json.loads(proof_source.read_bytes())
+        check(data['receipt_match'] is True and source['build']['commit'] == data['commit']
+              and source['executable_sha256'] == data['binary_sha256']
+              and datetime.datetime.fromisoformat(data['tested_utc']) == datetime.datetime.fromisoformat(source['tested_utc']),
+              'server rejected or misidentified matching receipt')
+    else:
+        check(data['receipt_match'] is False and data['tested_utc'] == '', 'unverified receipt shown as verified')
+    return dict(commit=data['commit'], binary_checked=True, receipt_match=data['receipt_match'],
+                tested_utc=data['tested_utc'])
+
+
+def verify_count_tokens(port, key, echo, sql, baseline):
+    probe = dict(model=claude_probe.MODEL, system=EMAIL, metadata=dict(user_id=EMAIL),
+                 messages=[dict(role='user', content=EMAIL)])
+    before = len(echo.calls)
+    expected = None
+    for path in ('/v1/messages/count_tokens', '/messages/count_tokens?beta=true'):
+        index = len(echo.calls)
+        reply = request(port, path, key, payload=probe, compressed=True)
+        check(reply == {'input_tokens':73} and len(echo.calls)==index+1, 'count reply')
+        target, raw, headers = echo.calls[index]
+        frame = json.loads(raw)
+        check(target.partition('?')[0] == '/v1/messages/count_tokens' and 'metadata' not in frame
+              and EMAIL not in json.dumps(frame)+headers and key not in headers, 'count egress')
+        tag = frame['system']
+        check(re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]', tag)
+              and frame['messages'][0]['content']==tag and expected in (None, tag), 'count scope')
+        expected = tag
+        secret = dict(probe, system='API_KEY=sk-'+'Sample12'*5)
+        request(port, path, key, expected=403, payload=secret)
+        request(port, path, key, expected=422, payload=dict(probe, stream=True))
+        check(len(echo.calls)==index+1, 'rejected count request reached upstream')
+    rows = sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='claude')")
+    check(rows == str(baseline), 'count billed')
+    print('count_tokens aliases: compressed, masked, credential/unsupported rejected, no billing')
+    return dict(forwarded=len(echo.calls)-before, denied=4, usage_delta=0)
+
+
+def verify_metadata(port, key, echo):
+    path = '/v1/chat/completions'
+    for name, value in [('User-Agent', 'SyntheticClient/1.2.3 (' + EMAIL + ')'),
+                        ('Accept-Language', 'en, ' + EMAIL),
+                        ('Originator', 'Project Dawn'),
+                        ('X-Stainless-Runtime', 'API_KEY=sk-' + 'Sample12'*5)]:
+        before = len(echo.calls)
+        try:
+            denied = request(port, path, key, 'Header check', expected=403, metadata={name: value})
+        except RuntimeError:
+            print('metadata failure', name, 'forwarded', len(echo.calls)-before,
+                  'value in upstream headers', any(value in headers for _, _, headers in echo.calls[before:]))
+            raise
+        check(denied['error']['type'] == 'privacy_blocked' and len(echo.calls)==before,
+              'metadata rejection failed')
+    print('unsafe client headers rejected before forwarding')
 
 
 def verify_prefix(port, key, other, echo, sql):
@@ -298,9 +385,9 @@ def verify_policies(port, tokens, keys, echo, enabled):
     data=panel(0)
     check(data['enhanced_available']==enabled,'wrong model state')
     expected_names = {'smoke','sibling'}
-    if os.getenv('PRIVACY_CLAUDE') == '1':
+    if os.getenv('PRIVACY_CLAUDE') == '1' or os.getenv('PRIVACY_PROTOCOL_FIXTURES') == '1':
         expected_names.add('claude')
-    if os.getenv('PRIVACY_CODEX_EXE'):
+    if os.getenv('PRIVACY_CODEX_EXE') or os.getenv('PRIVACY_PROTOCOL_FIXTURES') == '1':
         expected_names.add('codex')
     entries = data['keys']
     check(len(entries) == len(expected_names) and {k['name'] for k in entries} == expected_names, 'key list isolation')
@@ -387,6 +474,24 @@ def verify_rollback_policy(port, panel, kid, keys, echo, sql):
     return len(echo.calls)-before
 
 
+def check_gateway_logs(directory, needles):
+    # Scan the actual application file sink and every rotated segment. Reject
+    # missing data, partial reads and oversized samples instead of reporting a pass.
+    files = list(directory.iterdir())
+    check((directory/'gateway.log').is_file() and bool(files), 'no application file sink')
+    active = False
+    for file in files:
+        check(not file.is_symlink() and file.is_file(), 'unexpected log entry')
+        opener = gzip.open if file.suffix == '.gz' else open
+        with opener(file, 'rb') as f:
+            content = f.read((64 << 20) + 1)
+        check(0 < len(content) <= (64 << 20), 'missing or oversized application log')
+        active |= b'/v1/chat/completions' in content
+        check(not any(token.encode() in content for token in needles), 'file sink retention')
+    check(active, 'no gateway traffic in file log')
+    return len(files)
+
+
 def restore_fixture(cid, sql):
     # Keep the archive in the disposable cluster's tmpfs. Never read a host DSN.
     archive = '/var/lib/postgresql/data/synthetic.dump'
@@ -445,7 +550,12 @@ def run(stack, tmp, binary):
             check(re.fullmatch('[a-f0-9]{64}',container), 'invalid test container id')
             docker('rm','-fv',container)
     stack.callback(cleanup_db)
-    cid = docker('create', '--pull=never', '--label', label, '--tmpfs',
+    resources = os.getenv('PRIVACY_STACK_RESOURCES') == '1'
+    if resources:
+        check(sys.platform == 'linux' and real and os.getenv('PRIVACY_SOAK_SECONDS')
+              and os.sched_getaffinity(0) == {0,1,2}, 'resource check requires Linux taskset -c 0-2, local Redis and soak')
+    cpus = ['--cpuset-cpus=0-2'] if resources else []
+    cid = docker('create', '--pull=never', '--label', label, *cpus, '--tmpfs',
                  '/var/lib/postgresql/data:rw,size=256m','-p', '127.0.0.1::5432',
                  '-e', 'POSTGRES_PASSWORD=' + password, 'pgvector/pgvector:pg16')
     check(re.fullmatch(r"[a-f0-9]{64}", cid), "invalid test container id")
@@ -467,7 +577,10 @@ def run(stack, tmp, binary):
         s.bind((HOST, 0))
         app_port = s.getsockname()[1]
     prices = BACKEND / 'resources/model-pricing/model_prices_and_context_window.json'
+    (tmp/'logs').mkdir()
     config = dict(server=dict(host=HOST, port=app_port),
+                  log=dict(output=dict(to_file=True, to_stdout=True, file_path='logs/gateway.log')),
+                  gateway=dict(log_upstream_error_body=True),
                   database=dict(host=host, port=int(port), user='postgres', dbname='postgres',
                                 password=password, sslmode='disable'),
                   redis=dict(host=HOST, port=redis_port), jwt=dict(secret=secrets.token_hex(32)),
@@ -484,15 +597,16 @@ def run(stack, tmp, binary):
         env.update(HOME=str(tmp), TMPDIR=str(tmp))
     log = stack.enter_context((tmp / 'app.log').open('wb'))
     image = None
-    if os.getenv('PRIVACY_LINUX_CONTAINER') == '1':
+    runtime = os.getenv('PRIVACY_RUNTIME_IMAGE')
+    if runtime or os.getenv('PRIVACY_LINUX_CONTAINER') == '1':
         import linux_container
         check(sys.platform == 'linux' and not os.getenv('PRIVACY_SOAK_SECONDS')
               and not os.getenv('PRIVACY_ROLLBACK_EXE'), 'container smoke requires Linux and one build')
-        image = linux_container.build(tmp, binary)
+        image = linux_container.verify_runtime(tmp,runtime,binary) if runtime else linux_container.build(tmp, binary)
 
     def launch(program):
         if image:
-            app = linux_container.launch(stack, tmp, image, env, prices, log)
+            app = linux_container.launch(stack, tmp, image, env, prices, log, release=bool(runtime))
         else:
             app = stack.enter_context(sp.Popen([program], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
             stack.callback(app.terminate)
@@ -508,6 +622,7 @@ def run(stack, tmp, binary):
         return app
 
     app = launch(binary)
+    verify_public_build(app_port, binary)
     applied = set(sql('select filename from schema_migrations').splitlines())
     expected = {f.name for f in (BACKEND / 'migrations').glob('*.sql')}
     check(applied == expected, f'migration mismatch {applied ^ expected}')
@@ -526,8 +641,12 @@ def run(stack, tmp, binary):
     COMMIT;""")
     user_id=int(sql("SELECT id FROM users WHERE email='user@example.invalid'"))
     wordfile=tmp/'scoped-words.json'
-    wordfile.write_text(json.dumps([dict(user_id=user_id,words=['QuartzDawnFixture','Project Dawn'])]),encoding='utf8')
+    wordfile.write_text(json.dumps([dict(user_id=user_id,words=['QuartzDawnFixture','Project Dawn',stack_programming.WORD])]),encoding='utf8')
     env['GATEWAY_PRIVACY_WORDS_FILE']=str(wordfile)
+    source = os.getenv('PRIVACY_PROOF_SOURCE')
+    proof_source = Path(source).resolve(strict=True) if source else None
+    if proof_source:
+        env['GATEWAY_PRIVACY_RECEIPT_FILE'] = str(proof_source)
     model_dir=os.getenv('ASTRLINK_TEST_DIR')
     if model_dir:
         env['GATEWAY_PRIVACY_MODEL_DIR']=str(Path(model_dir).resolve(strict=True))
@@ -536,8 +655,12 @@ def run(stack, tmp, binary):
     app.terminate()
     app.wait(timeout=10)
     app = launch(binary)
+    build = verify_public_build(app_port,binary,proof_source)
+    print('running binary digest verified, receipt matched:', build['receipt_match'])
     try:
-        reply = request(app_port, '/v1/chat/completions', key)
+        reply = request(app_port, '/v1/chat/completions', key, metadata={
+            'X-Client-Request-ID': EMAIL, 'X-Request-ID': EMAIL, 'X-Codex-Turn-Metadata': EMAIL,
+            'X-Codex-Installation-Id': EMAIL, 'Session_id': EMAIL, 'Conversation_id': EMAIL})
     except Exception:
         text=(tmp/'app.log').read_text(encoding='utf8',errors='replace').lower()
         flags=['connection refused','no available','no eligible','service unavailable','no healthy','no account','scheduler','missing','timeout','failed','capacity','billing','insufficient','select_account','account selection']
@@ -577,18 +700,23 @@ def run(stack, tmp, binary):
     check(stats=='10|9|1|2',f'bad aggregate counts {stats}')
     check(sql('select count(*),sum(input_tokens),sum(output_tokens),count(distinct user_id) from usage_logs')=='9|153|45|2','usage mismatch')
     print('two users: 9 masked, 1 denied, 9 usage rows, 153 input, 45 output')
+    counts = sockets = None
     tokens=verify_panel(app_port,sql)
     update_guard = os.getenv('PRIVACY_TEST_UPDATE_SHA256')
     if update_guard:
         with binary.open('rb') as f:
             check(update_guard == hashlib.file_digest(f, 'sha256').hexdigest(), 'unapproved update test binary')
         verify_update_guard(app_port, sql, binary)
-    if os.getenv('PRIVACY_CLAUDE')=='1':
+    protocols = os.getenv('PRIVACY_PROTOCOL_FIXTURES') == '1'
+    claude = os.getenv('PRIVACY_CLAUDE') == '1'
+    exe = os.getenv('PRIVACY_CODEX_EXE')
+    if claude or protocols:
         third='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('claude','anthropic');
         INSERT INTO accounts(name,platform,type,credentials) VALUES ('claude','anthropic','apikey','{credentials}');
         INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name='claude' AND g.name='claude';
         INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{third}','claude',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='claude';""")
+    if claude:
         ok=claude_probe.run(tmp,echo,app_port,third)
         check(ok and len(echo.calls)==10, f'Claude loopback failed, upstream count={len(echo.calls)}')
         print('Claude Code: real gateway, SSE reply restored')
@@ -626,12 +754,15 @@ def run(stack, tmp, binary):
             time.sleep(.25)
         check(rows == '7', 'edit billing')
         print('Claude Code: Read, Edit, Read verified')
-    if exe:=os.getenv('PRIVACY_CODEX_EXE'):
+    if claude or protocols:
+        counts = verify_count_tokens(app_port, third, echo, sql, 7 if claude else 0)
+    if exe or protocols:
         fourth='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('codex','openai');
         INSERT INTO accounts(name,platform,type,credentials,extra) VALUES ('codex','openai','apikey','{credentials}','{{"openai_responses_mode":"force_responses"}}');
         INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name='codex' AND g.name='codex';
         INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{fourth}','codex',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='codex';""")
+    if exe:
         before=len(echo.calls)
         ok=codex_probe.probe(Path(exe).resolve(strict=True),app_port,fourth)
         check(ok and len(echo.calls)==before+1,f'Codex gateway failed, new upstream calls={len(echo.calls)-before}')
@@ -651,29 +782,42 @@ def run(stack, tmp, binary):
             time.sleep(.25)
         check(rows == '3', 'unexpected Codex usage row count')
         print('Codex: get_goal round trip, three calls billed')
+        del echo.goal_fixture
+    if exe or protocols:
+        sockets = stack_programming.verify_responses(app_port, fourth, echo, sql, EMAIL, request, check, 3 if exe else 0)
+        print('Responses WebSocket verification', sockets)
     prefix = verify_prefix(app_port, key, second, echo, sql)
+    programming = stack_programming.verify(app_port, second, echo, sql, MODEL, EMAIL, request, check)
+    print('streamed Chat tools verified', programming)
+    output_check = stack_programming.verify_output(app_port, key, echo, sql, MODEL, EMAIL, request, check)
+    print('structured and error checks',output_check)
     panel, kid = verify_policies(app_port,tokens,[key,second],echo,bool(model_dir))
     verify_tool_replay(app_port,key,second,echo)
-    retry_key = 'sk-' + secrets.token_hex(20)
-    sql(f"""INSERT INTO groups(name,platform) VALUES ('retry','openai');
-    INSERT INTO accounts(name,platform,type,credentials,extra)
-      SELECT 'retry-'||i,'openai','apikey',jsonb_build_object('api_key','synthetic-'||i,'base_url','{upstream}'),
-        '{{"openai_responses_mode":"force_chat_completions"}}' FROM generate_series(1,2) i;
-    INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name LIKE 'retry-%' AND g.name='retry';
-    INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{retry_key}','retry',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='retry';""")
-    before = len(echo.calls)
-    echo.fail_once = True
-    reply = request(app_port, '/chat/completions', retry_key)
-    attempts = echo.calls[before:]
-    check(len(attempts)==2 and reply['choices'][0]['message']['content']=='Echo '+EMAIL, 'retry reply/count')
-    bodies=[json.loads(wire)['messages'][-1]['content'] for _,wire,_ in attempts]
-    check(bodies[0]==bodies[1] and marker not in bodies[0] and '[[SR:' in bodies[0], 'retry not masked')
-    for _ in range(25):
-        billed=sql("SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='retry')")
-        if billed!='0': break
-        time.sleep(.25)
-    check(billed=='1','retry usage mismatch')
-    print('503 retry: both attempts masked and one usage row')
+    retries = {}
+    for status in (503,429):
+        group = f'retry-{status}'
+        retry_key = 'sk-' + secrets.token_hex(20)
+        sql(f"""INSERT INTO groups(name,platform) VALUES ('{group}','openai');
+        INSERT INTO accounts(name,platform,type,credentials,extra)
+          SELECT '{group}-'||i,'openai','apikey',jsonb_build_object('api_key','synthetic-{group}-'||i,'base_url','{upstream}'),
+            '{{"openai_responses_mode":"force_chat_completions"}}' FROM generate_series(1,2) i;
+        INSERT INTO account_groups(account_id,group_id) SELECT a.id,g.id FROM accounts a,groups g WHERE a.name LIKE '{group}-%' AND g.name='{group}';
+        INSERT INTO api_keys(user_id,key,name,group_id) SELECT u.id,'{retry_key}','{group}',g.id FROM users u,groups g WHERE u.email='user@example.invalid' AND g.name='{group}';""")
+        before = len(echo.calls)
+        echo.fail_once = status
+        reply = request(app_port, '/chat/completions', retry_key, compressed=True)
+        attempts = echo.calls[before:]
+        check(len(attempts)==2 and reply['choices'][0]['message']['content']=='Echo '+EMAIL, 'retry reply/count')
+        bodies=[json.loads(wire)['messages'][-1]['content'] for _,wire,_ in attempts]
+        check(bodies[0]==bodies[1] and marker not in bodies[0] and '[[SR:' in bodies[0], 'retry not masked')
+        for _ in range(25):
+            billed=sql(f"SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='{group}')")
+            if billed!='0': break
+            time.sleep(.25)
+        check(billed=='1','retry usage mismatch')
+        print(status, 'retry: both attempts masked and one usage row')
+        retries[status]=dict(attempts=len(attempts), usage_rows=int(billed))
+    verify_metadata(app_port, key, echo)
     proxy = None
     if nginx := os.getenv('PRIVACY_NGINX_EXE'):
         from stack_proxy import probe
@@ -694,6 +838,8 @@ def run(stack, tmp, binary):
             app.wait(timeout=10)
             try:
                 app = launch(program)
+                verify_public_build(app_port,program,proof_source if program == binary else None)
+                verify_metadata(app_port,key,echo)
                 expected_rows += verify_rollback_policy(app_port, panel, kid, [key, second], echo, sql)
             except Exception as exc:
                 raise RuntimeError(f'{stage} rejected: enhanced policy checks failed') from exc
@@ -705,7 +851,7 @@ def run(stack, tmp, binary):
             check(rows == expected_rows, f'{stage} rejected: usage mismatch')
             check(set(sql('select filename from schema_migrations').splitlines()) == applied, 'migration drift')
         rollback = dict(previous_sha256=prior_hash, returns=2, usage_delta=rows-before,
-                        enhanced_version=1, scoped_words=True, stale_write_status=409,
+                        enhanced_version=1, scoped_words=True, metadata_checked=True, stale_write_status=409,
                         policy_db_failure_status=503, policy_db_failure_forwarded=0)
         print('rollback and return: enhanced v1 retained, scoped words, stale write 409, policy outage 503')
     soak = None
@@ -714,14 +860,17 @@ def run(stack, tmp, binary):
         if rollback:
             # The separate standard-mode soak sends payloads above the enhanced limit.
             check(panel(0,kid,'standard',1)['version']==2,'prepare standard soak')
-        soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check, redis_port, int(port))
+        soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check, redis_port, int(port),
+                       pg_cid=cid if resources else None)
     log.flush()
     logs = (tmp/'app.log').read_bytes()
     dump = sp.run([DOCKER,'exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
                   capture_output=True,check=True,timeout=60).stdout
     check(logs and b'usage_logs' in dump, 'missing retention evidence')
     restored, backup = restore_fixture(cid, sql)
-    for needle in [marker, 'file-contact@outlook.com', 'probe@outlook.com', 'Sample12'*5]:
+    needles = [marker, 'Boundary', 'file-contact@outlook.com', 'probe@outlook.com', 'Sample12'*5]
+    log_parts = check_gateway_logs(tmp/'logs', needles)
+    for needle in needles:
         redis.stdin.write((needle+'\n').encode())
         redis.stdin.flush()
         check(redis.stdout.readline().strip()==b'true','cache check failed')
@@ -736,12 +885,12 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', container_image=image, backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
+    return dict(schema='sub2redact-stack-v1', build=build, programming=programming, output_check=output_check, responses_ws=sockets, application_log_parts=log_parts, metadata_checked=True, count_tokens=counts, compressed_retry=True, container_image=image, release_image=bool(runtime), backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
                 tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 executable_sha256=digest, migrations=len(applied),
                 storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],
                 initial_batch=dict(users=2,masked=9,blocked=1,usage_rows=9),
-                retry=dict(attempts=len(attempts), usage_rows=int(billed)),
+                retry=retries[503], rate_limit_retry=retries[429],
                 codex_sse=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_sse=os.getenv('PRIVACY_CLAUDE')=='1',
                 claude_edit=os.getenv('PRIVACY_CLAUDE')=='1',codex_goal=bool(os.getenv('PRIVACY_CODEX_EXE')),claude_read=bool(os.getenv('PRIVACY_CLAUDE')=='1'),policy_checked=True,enhanced_available=bool(model_dir),redis_fsync=policy if real else None,tool_replay=True,prefix=prefix,panel_checked=True,markers_absent=True,soak=soak,rollback=rollback)
 

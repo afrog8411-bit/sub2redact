@@ -4,8 +4,14 @@ on:
   pull_request:
     paths:
       - 'backend/cmd/server/**'
-      - 'backend/internal/service/update_service*.go'
-      - 'backend/internal/service/wire.go'
+      - 'backend/internal/service/**'
+      - 'backend/internal/securityaudit/**'
+      - 'backend/internal/privproof/**'
+      - 'backend/internal/pkg/antigravity/**'
+      - 'backend/internal/pkg/httputil/**'
+      - 'backend/internal/pkg/ctxkey/**'
+      - 'backend/go.*'
+      - 'Dockerfile'
       - 'frontend/src/components/common/VersionBadge.vue'
       - 'frontend/src/components/common/__tests__/VersionBadge.spec.ts'
       - 'frontend/src/api/admin/system.ts'
@@ -19,6 +25,9 @@ on:
       - 'deploy/docker-compose*.yml'
       - 'tools/privacy-proof/**'
       - 'frontend/src/features/privacy-proof/**'
+      - 'frontend/src/components/privacy/**'
+      - 'frontend/src/views/user/KeysView.vue'
+      - 'frontend/src/views/user/__tests__/KeysView.spec.ts'
       - 'frontend/src/views/user/PrivacyCenterView.vue'
       - 'frontend/src/views/user/__tests__/PrivacyCenterView.spec.ts'
       - 'frontend/src/router/**'
@@ -51,11 +60,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run src/components/common/__tests__/VersionBadge.spec.ts src/features/privacy-proof src/views/user/__tests__/PrivacyCenterView.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
+      - run: pnpm exec vitest run src/components/common/__tests__/VersionBadge.spec.ts src/features/privacy-proof src/views/user/__tests__/PrivacyCenterView.spec.ts src/views/user/__tests__/KeysView.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
       - run: pnpm run typecheck
   embedded-privacy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,22 +78,30 @@ jobs:
         env:
           GIN_MODE: release
           PRIVACY_EVAL: '1'
-        run: go test -race -count=1 ./internal/privacy ./internal/privstats
+          PRIVACY_INDEPENDENT: '1'
+          PRIVACY_HOLDOUT: '1'
+        run: go test -race -p=2 -count=1 ./internal/privacy/... ./internal/privstats ./internal/privproof ./internal/pkg/httputil
       - name: Verify privacy gateway routes and WebSocket turns
         working-directory: backend
         run: go test -tags unit -count=1 ./internal/server/middleware ./internal/server/routes -run TestPrivacy
       - name: Verify policy ownership and protection defaults
         working-directory: backend
-        run: go test -tags unit -count=1 ./internal/config ./internal/handler -run Privacy
-      - name: Protect the installed privacy build during upstream checks
+        run: go test -tags unit -count=1 ./internal/config ./internal/handler -run 'Privacy|Protected'
+      - name: Check provider diagnostics, audit stores and release protection
         working-directory: backend
-        run: go test -tags unit -count=1 ./internal/service -run '^Test(PrivacyUpdateProvider|UpdateService)'
+        run: go test -p=1 -tags unit -count=1 ./internal/service ./internal/securityaudit ./internal/pkg/antigravity -run 'Privacy|Protected|^TestUpdateService|^TestMalformedToolLogs'
       - name: Verify policy migrations in a disposable database
         working-directory: backend
         run: |
           docker pull pgvector/pgvector:pg16
-          go test -tags integration -count=1 ./internal/privstats -run '^TestPrivacyPolicyPostgres$'
-      - name: Verify isolated deployment with all model and dictionary combinations
+          go test -tags integration -count=1 ./internal/privstats -run '^TestPrivacy(Policy|Stats)Postgres$'
+      - name: Exercise the encrypted queue and the data dump with throwaway fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends redis-server redis-tools
+          (cd backend && go test -tags unit -c -o "$RUNNER_TEMP/privacy-audit.test" ./internal/securityaudit)
+          PRIVACY_REDIS_SERVER="$(command -v redis-server)" python3 -B tools/privacy-proof/audit_store_check.py "$RUNNER_TEMP/privacy-audit.test"
+      - name: Verify isolated deployment with all model, dictionary and receipt combinations
         run: python3 -B tools/privacy-proof/verify_compose.py
   isolated-proof:
     runs-on: ubuntu-24.04

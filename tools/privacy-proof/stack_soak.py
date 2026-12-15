@@ -50,7 +50,11 @@ def probe_redis(conn, check):
         check(stream.readline(7) == b'+PONG\r\n', 'redis ping')
 
 
-def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_port):
+def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_port, pg_cid=None):
+    resources = None
+    if pg_cid is not None:
+        from stack_resources import Resources
+        resources = Resources(app, redis_port, pg_cid)
     stopped = threading.Event()
     control = {'samples': 0, 'errors': 0, 'max_interval_ms': 0, 'max_echo_ms': 0}
     def monitor():
@@ -107,7 +111,7 @@ def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_
     for thread in monitors:
         thread.start()
     try:
-        result = run_workload(seconds,app,port,keys,sql,echo,request,check)
+        result = run_workload(seconds,app,port,keys,sql,echo,request,check,resources)
     finally:
         stopped.set()
         for thread in monitors:
@@ -117,7 +121,7 @@ def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_
     return result
 
 
-def run_workload(seconds, app, port, keys, sql, echo, request, check):
+def run_workload(seconds, app, port, keys, sql, echo, request, check, resources=None):
     check(0 < seconds <= 3600, 'invalid soak duration')
     def usage():
         return int(sql("select count(*) from usage_logs where api_key_id in (select id from api_keys where name in ('smoke','second'))"))
@@ -125,7 +129,12 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
     check(.02<=interval<=2,'invalid request interval')
     initial = usage()
     start = time.monotonic()
-    memory = [sample(app)]
+    def snapshot():
+        current = sample(app)
+        if resources is not None:
+            resources.record(current)
+        return current
+    memory = [snapshot()]
     costs = {k: [] for k in (1,4,32,128)}
     stages = {name: {k: [] for k in costs} for name in ('before_mock', 'mock', 'after_mock')}
     echo.timings = {}
@@ -176,7 +185,7 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
                 check(b'stack-smoke-load-' not in wire and b'[[SR:' in wire and 'stack-smoke-load-' not in headers,'unmasked load sample')
             rounds += 1
             if rounds%60 == 0:
-                memory.append(sample(app))
+                memory.append(snapshot())
                 print('round',rounds,'forwarded',sent,'denied',denied,memory[-1],flush=True)
             time.sleep(max(0,min(interval-(time.monotonic()-now),seconds-(time.monotonic()-start))))
     duration=time.monotonic()-start
@@ -187,7 +196,9 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
         time.sleep(.25)
     check(rows==sent,'usage mismatch during soak')
     result=dict(seconds=round(duration,2),forwarded=sent,denied=denied,usage=rows,concurrency=2,interval=interval,
-                memory=memory+[sample(app)],p95_ms={str(k):round(sorted(v)[math.ceil(len(v)*.95)-1],3) for k,v in costs.items() if v})
+                memory=memory+[snapshot()],p95_ms={str(k):round(sorted(v)[math.ceil(len(v)*.95)-1],3) for k,v in costs.items() if v})
+    if resources is not None:
+        result['resources'] = resources.report
     result['stage_p95_ms'] = {
         name: {str(k): round(sorted(v)[math.ceil(len(v)*.95)-1], 3) for k, v in group.items() if v}
         for name, group in stages.items()}
