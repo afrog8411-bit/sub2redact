@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
+import { routeLocationKey, type LocationQuery } from 'vue-router'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import common from '@/i18n/locales/en/common'
@@ -7,12 +9,16 @@ import dashboard from '@/i18n/locales/en/dashboard'
 import PrivacyCenterView from '../PrivacyCenterView.vue'
 
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+let auth: { isAuthenticated: boolean; user: { id: number } | null }
+let route: { query: LocationQuery }
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/api/client', () => ({ apiClient: { get, put } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<slot />' } }))
 
 function render() {
   return mount(PrivacyCenterView, {
     global: {
+      provide: { [routeLocationKey as symbol]: route },
       plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: { ...common, ...dashboard } } })],
       stubs: { RouterLink: RouterLinkStub }
     }
@@ -24,6 +30,8 @@ describe('Privacy center', () => {
   const policies = vi.fn()
   const key = { id: 17, name: 'Personal', mode: 'standard', version: 3 }
   beforeEach(() => {
+    auth = reactive({ isAuthenticated: true, user: { id: 1 } })
+    route = reactive({ query: {} as LocationQuery })
     put.mockReset().mockResolvedValue({})
     summary.mockReset().mockResolvedValue({ data: { checked: 0, daily: [], protocols: [] } })
     policies.mockReset().mockResolvedValue({ data: { keys: [], enhanced_available: true } })
@@ -39,7 +47,7 @@ describe('Privacy center', () => {
     } })
     const view = render()
     await flushPromises()
-    expect(get).toHaveBeenCalledWith('/privacy/summary')
+    expect(get).toHaveBeenCalledWith('/privacy/summary', { signal: expect.any(AbortSignal) })
     expect(view.findAll('dd').map(node => node.text())).toEqual(['11', '6', '2', '9', '1.5 ms'])
     expect(view.findAll('tbody th').map(node => node.text())).toEqual(['responses', '2026-12-10'])
     expect(view.getComponent(RouterLinkStub).props('to')).toBe('/privacy-proof')
@@ -64,18 +72,119 @@ describe('Privacy center', () => {
       .mockResolvedValue({ data: { keys: [other, { ...key, mode: 'enhanced', version: 4 }], enhanced_available: true } })
     const view = render()
     await flushPromises()
-    expect(view.text()).toContain('Basic protection stays on')
+    expect(view.text()).toContain('server-side rules')
     expect(view.text()).toContain('8 KiB')
     expect(view.text()).toContain('64 distinct scanned fields')
     const group = view.get('[aria-labelledby="policy-17"]')
     expect(group.findAll('button').map(button => button.text())).toEqual(['Standard', 'Enhanced'])
     await group.get('[aria-pressed="false"]').trigger('click')
     await flushPromises()
-    expect(put).toHaveBeenCalledWith('/privacy/policies/17', { mode: 'enhanced', version: 3 })
+    expect(put).toHaveBeenCalledWith('/privacy/policies/17', { mode: 'enhanced', version: 3 }, { signal: expect.any(AbortSignal) })
     expect(group.get('[aria-pressed="true"]').text()).toBe('Enhanced')
     await group.get('[aria-pressed="false"]').trigger('click')
     await flushPromises()
-    expect(put).toHaveBeenLastCalledWith('/privacy/policies/17', { mode: 'standard', version: 4 })
+    expect(put).toHaveBeenLastCalledWith('/privacy/policies/17', { mode: 'standard', version: 4 }, { signal: expect.any(AbortSignal) })
+  })
+
+  it('isolates the linked key even with duplicate names and updates the target without extra requests', async () => {
+    route.query.key_id = '17'
+    const other = { ...key, id: 8, version: 0 }
+    policies.mockResolvedValueOnce({ data: { keys: [other, key], enhanced_available: true } })
+      .mockResolvedValue({ data: { keys: [other, { ...key, mode: 'enhanced', version: 4 }], enhanced_available: true } })
+    const view = render()
+    await flushPromises()
+    const section = view.get('[aria-labelledby="policy-title"]')
+    expect(section.classes()).toContain('order-first')
+    expect(section.getComponent(RouterLinkStub).props('to')).toBe('/privacy')
+    expect(section.findAll('[role="group"]')).toHaveLength(1)
+    expect(section.get('li').text()).toContain('#17')
+    await section.get('[aria-pressed="false"]').trigger('click')
+    await flushPromises()
+    expect(put).toHaveBeenCalledWith('/privacy/policies/17', { mode: 'enhanced', version: 3 }, { signal: expect.any(AbortSignal) })
+    expect(section.get('[aria-pressed="true"]').text()).toBe('Enhanced')
+    route.query.key_id = '8'
+    await nextTick()
+    expect(section.get('li').text()).toContain('#8')
+    expect(section.get('[aria-pressed="true"]').text()).toBe('Standard')
+    route.query = {}
+    await nextTick()
+    expect(section.findAll('[role="group"]')).toHaveLength(2)
+    expect(policies).toHaveBeenCalledTimes(2)
+    expect(put).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('does not fall back to another key or echo user input for an invalid or missing target', async () => {
+    policies.mockResolvedValue({ data: { keys: [key], enhanced_available: true } })
+    const view = render()
+    await flushPromises()
+    for (const value of ['999', '017', '17.0', '', null, '17abc', 'sk-undisclosed', ['17', '17']]) {
+      route.query.key_id = value
+      await nextTick()
+      expect(view.get('[role="alert"]').text()).toContain('could not be found')
+      expect(view.find('[role="group"]').exists()).toBe(false)
+      expect(view.text()).not.toContain('sk-undisclosed')
+    }
+    expect(put).not.toHaveBeenCalled()
+    expect(policies).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+
+  it('clears the old setting when both a save and its verification fail', async () => {
+    route.query.key_id = '17'
+    policies.mockResolvedValueOnce({ data: { keys: [key], enhanced_available: true } }).mockRejectedValueOnce(new Error())
+    put.mockRejectedValueOnce({ status: 503 })
+    const view = render()
+    await flushPromises()
+    await view.get('[aria-pressed="false"]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('Could not confirm')
+    expect(view.text()).toContain('Could not load key settings')
+    expect(view.find('[role="group"]').exists()).toBe(false)
+    expect(view.text()).not.toContain('could not be found')
+    expect(put).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+
+  it('discards pending saves and summary results after logout without reloading another account', async () => {
+    let finishSave!: (error: unknown) => void
+    let finishSummary!: (value: unknown) => void
+    summary.mockReturnValueOnce(new Promise(done => { finishSummary = done }))
+    put.mockReturnValueOnce(new Promise((_, reject) => { finishSave = reject }))
+    policies.mockResolvedValueOnce({ data: { keys: [key], enhanced_available: true } })
+    const view = render()
+    await flushPromises()
+    await view.get('[aria-pressed="false"]').trigger('click')
+    auth.isAuthenticated = false
+    auth.user = null
+    await nextTick()
+    expect(view.text()).not.toContain(key.name)
+    expect(put.mock.calls[0][2].signal.aborted).toBe(true)
+    auth.user = { id: 2 }
+    auth.isAuthenticated = true
+    await flushPromises()
+    finishSave({ status: 409 })
+    finishSummary({ data: { checked: 10, items: 1, masked: 1, blocked: 0, avg_ms: 1, daily: [], protocols: [] } })
+    await flushPromises()
+    expect(view.text()).toContain('No checks recorded')
+    expect(view.text()).toContain('No API keys yet')
+    expect(view.find('[role="alert"]').exists()).toBe(false)
+    expect(policies).toHaveBeenCalledTimes(2)
+    view.unmount()
+  })
+
+  it('removes the editor when another tab switches accounts', async () => {
+    route.query.key_id = '17'
+    policies.mockResolvedValueOnce({ data: { keys: [key], enhanced_available: true } })
+    const view = render()
+    await flushPromises()
+    const button = view.get('[aria-pressed="false"]')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'auth_user', newValue: '{"id":2}' }))
+    await button.trigger('click')
+    expect(view.text()).not.toContain(key.name)
+    expect(view.get('[role="alert"]').text()).toContain('Refresh the page')
+    expect(put).not.toHaveBeenCalled()
+    view.unmount()
   })
 
   it.each([[409, 'changed elsewhere'], [503, 'Could not confirm']] as const)(

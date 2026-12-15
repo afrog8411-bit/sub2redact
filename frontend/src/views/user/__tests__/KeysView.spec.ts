@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
 
 import type { ApiKey } from '@/types'
 import { keysAPI } from '@/api'
+import dashboard from '@/i18n/locales/en/dashboard'
 import KeysView from '../KeysView.vue'
+
+let auth: { isAuthenticated: boolean; user: { id: number } | null }
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
+const { getPolicies } = vi.hoisted(() => ({ getPolicies: vi.fn() }))
+vi.mock('@/api/client', () => ({ apiClient: { get: getPolicies } }))
 
 const {
   listKeys,
@@ -33,6 +39,8 @@ const {
 }))
 
 const messages: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(dashboard.privacyCenter).map(([key, value]) => [`privacyCenter.${key}`, value])),
+  'common.loading': 'Loading',
   'common.actions': 'Actions',
   'common.name': 'Name',
   'common.refresh': 'Refresh',
@@ -227,6 +235,7 @@ const mountView = async () => {
   const wrapper = mount(KeysView, {
     global: {
       stubs: {
+        RouterLink: RouterLinkStub,
         AppLayout: AppLayoutStub,
         TablePageLayout: TablePageLayoutStub,
         DataTable: DataTableStub,
@@ -272,6 +281,8 @@ const getButtonByText = (wrapper: VueWrapper, text: string) => {
 describe('user KeysView column settings', () => {
   beforeEach(() => {
     localStorage.clear()
+    auth = reactive({ isAuthenticated: true, user: { id: 1 } })
+    getPolicies.mockReset().mockResolvedValue({ data: { keys: [], enhanced_available: true } })
 
     listKeys.mockReset()
     updateKey.mockReset()
@@ -298,6 +309,111 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([])
     getUserGroupRates.mockResolvedValue({})
     isCurrentStep.mockReturnValue(false)
+  })
+
+  describe('server redaction', () => {
+    const standard = { id: 1, name: 'Same name', mode: 'standard', version: 0 }
+    const enhanced = { id: 2, name: 'Same name', mode: 'enhanced', version: 2 }
+    const settings = (keys = [enhanced, standard], available = true) => ({
+      data: { keys, enhanced_available: available },
+    })
+
+    it('matches by id in one request, keeps secrets out of links and reuses settings across pages and sorting', async () => {
+      const keys = [1, 2, 3].map(id => ({ ...createApiKey(), id, name: standard.name }))
+      listKeys.mockResolvedValue({ items: keys, page: 1, page_size: 20, total: 40, pages: 2 })
+      getPolicies.mockResolvedValue(settings())
+      const view = await mountView()
+      const links = view.findAllComponents(RouterLinkStub)
+      expect(links.map(link => link.props('to'))).toEqual(keys.map(key => ({
+        path: '/privacy', query: { key_id: String(key.id) },
+      })))
+      expect(links.map(link => link.text())).toEqual([
+        expect.stringContaining('Server redaction · Standard'),
+        expect.stringContaining('Server redaction · Enhanced'),
+        expect.stringContaining('Server redaction · Unknown'),
+      ])
+      expect(links[0].html()).not.toContain(keys[0].key)
+      await view.get('[data-test="page-2"]').trigger('click')
+      await flushPromises()
+      await view.get('[data-test="sort-current-concurrency"]').trigger('click')
+      await flushPromises()
+      expect(getPolicies).toHaveBeenCalledOnce()
+      expect(getPolicies).toHaveBeenCalledWith('/privacy/policies', { signal: expect.any(AbortSignal) })
+      view.unmount()
+    })
+
+    it('shows pending and unavailable modes without blocking the list or retaining a stale result after refresh', async () => {
+      let resolve!: (value: ReturnType<typeof settings>) => void
+      getPolicies.mockReturnValueOnce(new Promise(done => { resolve = done }))
+        .mockResolvedValueOnce(settings([{ ...enhanced, id: 1 }], false))
+        .mockRejectedValueOnce(new Error('Unavailable'))
+      const view = await mountView()
+      const label = () => view.getComponent(RouterLinkStub).text()
+      expect(view.getComponent({ name: 'DataTable' }).props('loading')).toBe(false)
+      expect(label()).toContain('Loading')
+      await view.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(label()).toContain('Enhanced unavailable')
+      resolve(settings())
+      await flushPromises()
+      expect(label()).toContain('Enhanced unavailable')
+      await view.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(label()).toContain('Unknown')
+      expect(showError).not.toHaveBeenCalled()
+      view.unmount()
+    })
+
+    it.each([
+      { keys: [standard, standard], enhanced_available: true },
+      { keys: [{ ...standard, mode: 'future' }], enhanced_available: true },
+      { keys: [{ ...standard, mode: 'enhanced' }], enhanced_available: true },
+      { keys: [standard] },
+    ])('never infers protection from malformed data %#', async data => {
+      getPolicies.mockResolvedValue({ data })
+      const view = await mountView()
+      expect(view.getComponent(RouterLinkStub).text()).toContain('Unknown')
+      view.unmount()
+    })
+
+    it('drops key rows and ignores pending policy responses on logout and a new login', async () => {
+      let resolve!: (value: ReturnType<typeof settings>) => void
+      getPolicies.mockReturnValueOnce(new Promise(done => { resolve = done }))
+        .mockResolvedValueOnce(settings([{ ...enhanced, id: 1 }]))
+      const view = await mountView()
+      const signal = getPolicies.mock.calls[0][1].signal
+      auth.isAuthenticated = false
+      auth.user = null
+      await nextTick()
+      expect(signal.aborted).toBe(true)
+      expect(view.findComponent(RouterLinkStub).exists()).toBe(false)
+      expect(view.text()).not.toContain('test-key')
+      listKeys.mockResolvedValue({ items: [{ ...createApiKey(), name: 'Next account', user_id: 2 }], total: 1, pages: 1 })
+      auth.user = { id: 2 }
+      auth.isAuthenticated = true
+      await flushPromises()
+      resolve(settings())
+      await flushPromises()
+      expect(view.getComponent(RouterLinkStub).text()).toContain('Enhanced')
+      expect(view.text()).toContain('Next account')
+      expect(getPolicies).toHaveBeenCalledTimes(2)
+      view.unmount()
+    })
+
+    it('removes key details when another tab signs out without treating profile refreshes as a logout', async () => {
+      getPolicies.mockResolvedValue(settings())
+      const view = await mountView()
+      window.dispatchEvent(new StorageEvent('storage', { key: 'auth_user', newValue: '{"id":1,"balance":5}' }))
+      await nextTick()
+      expect(view.getComponent(RouterLinkStub).text()).toContain('Standard')
+      expect(getPolicies).toHaveBeenCalledOnce()
+      window.dispatchEvent(new StorageEvent('storage', { key: 'auth_token', newValue: null }))
+      await nextTick()
+      expect(view.get('[role="alert"]').text()).toContain('Refresh the page')
+      expect(view.findComponent(RouterLinkStub).exists()).toBe(false)
+      expect(view.text()).not.toContain('test-key')
+      view.unmount()
+    })
   })
 
   it.each([
@@ -631,6 +747,23 @@ describe('user KeysView column settings', () => {
 
     beforeEach(() => {
       getAvailableGroups.mockResolvedValue(availableGroups)
+    })
+
+    it('loads policy settings exactly once after creating the first key', async () => {
+      listKeys.mockResolvedValueOnce({ items: [], total: 0, pages: 0 })
+      const view = await openCreate()
+      expect(getPolicies).not.toHaveBeenCalled()
+      await view.get('[data-tour="key-form-name"]').setValue('New key')
+      await groupSelect(view).vm.$emit('update:modelValue', 1)
+      vi.mocked(keysAPI.create).mockResolvedValue({ ...createApiKey(), group_id: 1 })
+      getPolicies.mockResolvedValue({ data: {
+        keys: [{ id: 1, name: 'New key', mode: 'standard', version: 0 }], enhanced_available: true,
+      } })
+      await view.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(getPolicies).toHaveBeenCalledOnce()
+      expect(view.getComponent(RouterLinkStub).text()).toContain('Standard')
+      view.unmount()
     })
 
     it('classifies all configured platforms and retains the complete table filter', async () => {

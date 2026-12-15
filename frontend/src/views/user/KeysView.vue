@@ -1,6 +1,7 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <p v-if="!session" role="alert" class="card p-5">{{ t('privacyCenter.sessionChanged') }}</p>
+    <TablePageLayout v-else>
       <template #filters>
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
@@ -50,7 +51,7 @@
       <template #actions>
         <div class="flex justify-end gap-3">
           <button
-            @click="loadApiKeys"
+            @click="loadApiKeys(true)"
             :disabled="loading"
             class="btn btn-secondary"
             :title="t('common.refresh')"
@@ -152,6 +153,16 @@
                 :title="t('keys.ipRestrictionEnabled')"
               />
             </div>
+            <router-link
+              v-if="Number.isSafeInteger(row.id) && row.id > 0"
+              :to="{ path: '/privacy', query: { key_id: String(row.id) } }"
+              :title="t('privacyCenter.editPolicy')"
+              class="inline-flex min-h-7 max-w-full items-center gap-1 rounded text-xs font-medium text-primary-600 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-400"
+            >
+              <span>{{ t('privacyCenter.serverRedaction') }} · {{ policyLabel(row.id) }}</span>
+              <span class="sr-only">#{{ row.id }}</span>
+              <Icon name="chevronRight" size="xs" class="shrink-0" aria-hidden="true" />
+            </router-link>
           </template>
 
           <template #cell-group="{ row }">
@@ -1213,6 +1224,7 @@ import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
+import { useKeyPolicies } from '@/components/privacy/useKeyPolicies'
 	import DataTable from '@/components/common/DataTable.vue'
 	import Pagination from '@/components/common/Pagination.vue'
 	import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -1359,6 +1371,14 @@ const columns = computed<Column[]>(() =>
 )
 
 const apiKeys = ref<ApiKey[]>([])
+const { session, policies, policyLoading, refreshPolicies } = useKeyPolicies()
+const policyLabel = (id: number) => {
+  if (policyLoading.value) return t('common.loading')
+  const mode = policies.value?.byId.get(id)?.mode
+  if (!mode) return t('privacyCenter.policyUnknown')
+  if (mode === 'enhanced' && !policies.value?.enhancedAvailable) return t('privacyCenter.enhancedOffline')
+  return t(`privacyCenter.${mode}`)
+}
 const selectedIds = ref<number[]>([])
 const showBulkEditModal = ref(false)
 const selectedApiKeys = computed(() => apiKeys.value.filter((key) => selectedIds.value.includes(key.id)))
@@ -1595,7 +1615,9 @@ const isAbortError = (error: unknown) => {
   return name === 'AbortError' || code === 'ERR_CANCELED'
 }
 
-const loadApiKeys = async () => {
+const loadApiKeys = async (reloadPolicies = false) => {
+  if (!session.value || session.value.aborted) return
+  if (reloadPolicies) void refreshPolicies()
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
@@ -1630,6 +1652,7 @@ const loadApiKeys = async () => {
     // 用量统计要聚合 30 天的 usage_logs，可能比列表慢很多：不阻塞表格渲染，单独加载
     usageLoading.value = response.items.length > 0
     if (response.items.length > 0) {
+      if (!reloadPolicies && !policies.value && !policyLoading.value) void refreshPolicies()
       void loadUsageStats(response.items.map((k) => k.id), signal)
     }
   } catch (error) {
@@ -1660,19 +1683,21 @@ const loadUsageStats = async (keyIds: number[], signal: AbortSignal) => {
   }
 }
 
-const loadGroups = async () => {
+const loadGroups = async (signal: AbortSignal) => {
   try {
-    groups.value = await userGroupsAPI.getAvailable()
+    const available = await userGroupsAPI.getAvailable()
+    if (!signal.aborted) groups.value = available
   } catch (error) {
-    console.error('Failed to load groups:', error)
+    if (!signal.aborted) console.error('Failed to load groups:', error)
   }
 }
 
-const loadUserGroupRates = async () => {
+const loadUserGroupRates = async (signal: AbortSignal) => {
   try {
-    userGroupRates.value = await userGroupsAPI.getUserGroupRates()
+    const rates = await userGroupsAPI.getUserGroupRates()
+    if (!signal.aborted) userGroupRates.value = rates
   } catch (error) {
-    console.error('Failed to load user group rates:', error)
+    if (!signal.aborted) console.error('Failed to load user group rates:', error)
   }
 }
 
@@ -1910,8 +1935,9 @@ const handleSubmit = async () => {
         onboardingStore.nextStep(500)
       }
     }
+    const created = showCreateModal.value
     closeModals()
-    loadApiKeys()
+    loadApiKeys(created)
   } catch (error: any) {
     const errorMsg = error.response?.data?.detail || t('keys.failedToSave')
     appStore.showError(errorMsg)
@@ -2094,17 +2120,40 @@ function formatResetTime(resetAt: string | null): string {
   return `${mins}m`
 }
 
+watch(session, (signal, previous) => {
+  if (previous) {
+    abortController?.abort()
+    apiKeys.value = []
+    usageStats.value = {}
+    groups.value = []
+    userGroupRates.value = {}
+    selectedIds.value = []
+    pendingCcsRow.value = null
+    groupSelectorKeyId.value = null
+    filterSearch.value = ''
+    filterGroupId.value = ''
+    filterStatus.value = ''
+    pagination.value.page = 1
+    pagination.value.total = 0
+    closeModals()
+    showUseKeyModal.value = showBulkEditModal.value = showDeleteDialog.value = false
+    showResetQuotaDialog.value = showResetRateLimitDialog.value = false
+  }
+  if (!signal) return
+  loadApiKeys()
+  loadGroups(signal)
+  loadUserGroupRates(signal)
+}, { immediate: true, flush: 'sync' })
+
 onMounted(() => {
   loadSavedColumns()
-  loadApiKeys()
-  loadGroups()
-  loadUserGroupRates()
   loadPublicSettings()
   document.addEventListener('click', closeGroupSelector)
   resetTimer = setInterval(() => { now.value = new Date() }, 60000)
 })
 
 onUnmounted(() => {
+  abortController?.abort()
   document.removeEventListener('click', closeGroupSelector)
   if (resetTimer) clearInterval(resetTimer)
 })
