@@ -2,9 +2,11 @@
 
 从本仓根目录使用 Compose 2.24.4 以上版本。单独准备受限的环境文件，设置独立的 POSTGRES_PASSWORD、JWT_SECRET 和管理员初始配置，避免沿用已有站点的数据库、卷、账号和令牌。核对容器名 sub2redact-gateway、sub2redact-postgres、sub2redact-redis 及回环端口 18080 未占用。基础 Compose 默认引用上游镜像，必须同时加载第二份配置。
 
+保留 `-p sub2redact`，防止两个同名 deploy 目录复用项目和数据卷。把独立环境文件放在仓库外，下面使用 `/etc/sub2redact/gateway.env`。启动前核对当前 shell 没有覆盖同名配置。不要单独运行上游 standalone 文件。
+
 ```sh
-docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml config --quiet
-docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml up -d --build
+docker compose -p sub2redact --env-file /etc/sub2redact/gateway.env -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml config --quiet
+docker compose -p sub2redact --env-file /etc/sub2redact/gateway.env -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml up -d --build
 curl -f http://127.0.0.1:18080/health
 ```
 

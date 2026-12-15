@@ -2,6 +2,10 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC8 版本核对
+
+Windows 运行包的 `-version` 显示上游 0.2.29 和 unknown。可用 Go 1.27.5 与 Python 3.11+ 执行 `python -B tools/privacy-proof/verify_source.py sub2redact-rc8.exe sub2redact-source.zip tools/privacy-proof/rc8-verified.json`。实测 Go VCS 元数据为 `2daf983e22f89951294adbe6a8b2426f1f4c56f8`，构建工作树标识为干净，匹配源码归档注释。核对范围包括程序摘要、源码 ZIP 的 CRC 和版本元数据，无法替代独立签名或可复现构建。
+
 ## RC8 交付记录 · 2026-12-15
 
 程序源码 `2daf983`，前端显示 RC7 历史验单，站点部署状态仍标明未知。RC8 的 [功能验单](../tools/privacy-proof/rc8-verified.json) 和 [时长验单](../tools/privacy-proof/rc8-duration.json) 通过离线校验。复验命令从仓库根目录运行 `python -B tools/privacy-proof/verify_release.py sub2redact-rc8.exe sub2redact-rc7.exe tools/privacy-proof/rc8-verified.json tools/privacy-proof/rc8-duration.json`。保留两份程序原件，模型另行配置。
