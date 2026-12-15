@@ -1,0 +1,10 @@
+{
+  "sub2api": {
+    "tag": "v0.2.29",
+    "commit": "b0d97176144fddc6e860a011bb43e10397650165"
+  },
+  "magpie": {
+    "tag": "v0.1.6462",
+    "commit": "4b1d81bd85e183ebbebe097a52c92f1b849547af"
+  }
+}

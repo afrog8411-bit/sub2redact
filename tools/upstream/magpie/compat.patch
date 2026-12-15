@@ -1,0 +1,2294 @@
+--- a/internal/imgmask/imgmask.go
++++ b/internal/imgmask/imgmask.go
+@@ -1,27 +1,12 @@
+-// Package imgmask covers what masking finds in the text of an image a
+-// request carries: the image's words are read on this computer (PP-OCR
+-// once it is downloaded, ppocr.go, else each system's own reader), the
+-// values Settings → Privacy masks are found in them by the same rules as
+-// in text (redact.Drawn), and each one is painted over with a solid box
+-// as tight as the reader tells where its characters are (not the rest of
+-// a word or a line it shares), with the placeholder it would go as in
+-// text drawn in it, the image's size and format kept. The placeholder is
+-// kept for the replies as a text one is, so a vendor's model that names
+-// it in its answer gets the value put back for the user (rigentei on X).
+-// Nothing about an image leaves the computer to be read, and the user's
+-// own model never sees one for it.
+-//
+-// An image whose words can't be read (no reader on this system, one that
+-// failed, a format it can't open) is told as unread, never as masked:
+-// the caller sends it as written and says so, or holds the request back
+-// (Settings' strict choice).
++// Adapted from github.com/yetone/magpie/internal/imgmask.
++// Copyright (c) 2026 yetone. MIT license, see ../../LICENSE.
++
++// Package imgmask covers request-scoped byte spans in OCR text.
+ package imgmask
+ 
+ import (
+ 	"bytes"
+-	"container/list"
+-	"crypto/sha256"
+-	"encoding/base64"
++	"context"
+ 	"errors"
+ 	"fmt"
+ 	"image"
+@@ -41,8 +26,6 @@
+ 	"golang.org/x/image/font/opentype"
+ 	"golang.org/x/image/math/fixed"
+ 	"golang.org/x/image/webp"
+-
+-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie/internal/redact"
+ )
+ 
+ // Word is a word a reader read, with its box in the image's pixels.
+@@ -62,121 +45,82 @@
+ // Line is a line of words, in reading order.
+ type Line []Word
+ 
+-// Engine reads the words in an image.
+-type Engine interface {
+-	// Name says which reader it is, for the log and the record.
+-	Name() string
+-	// Read is img's lines.
+-	Read(img *image.RGBA) ([]Line, error)
+-}
+-
+-// ErrNoReader is why an image is unread on a system with no reader.
+-var ErrNoReader = errors.New("this computer has no text reader for images")
+-
+-// Result is an image as it goes, with what was found in it.
+-type Result struct {
+-	// Type and Data are its media type and base64 as they go: as they
+-	// came unless something was covered (a WebP goes as a PNG then).
+-	Type, Data string
+-	// Hits are the values found in its text: covered, warned of (left
+-	// as they are) or blocked (covered, the request held back).
+-	Hits []redact.Hit
+-	// Unread is why its text couldn't be read; nil when it was. An
+-	// unread image is as it came, and nothing in it was looked for.
+-	Unread error
+-}
+-
+-// MaxPixels is the largest image read: one larger is unread.
+-const MaxPixels = 64 << 20
+-
+-// system is this system's own reader, found once; nil when there is none.
+-var system = sync.OnceValue(platform)
+-
+-// engine is the reader images are read by: PP-OCR once it is downloaded,
+-// else the system's own (current, ppocr.go). A var for tests.
+-var engine = current
+-
+-// SetEngine has images read by e (nil: none) until the returned func
+-// puts the one there was back. For tests.
+-func SetEngine(e Engine) (undo func()) {
+-	old := engine
+-	engine = func() Engine { return e }
+-	purge()
+-	return func() { engine = old; purge() }
+-}
+-
+-// Available is the name of the reader images are read by, or "" when
+-// there is none.
+-func Available() string {
+-	if e := engine(); e != nil {
+-		return e.Name()
+-	}
+-	return ""
+-}
+-
+-// System is the name of this system's own reader (Vision, Windows OCR,
+-// Tesseract), the one images are read by while PP-OCR isn't downloaded;
+-// "" when it has none.
+-func System() string {
+-	if e := system(); e != nil {
+-		return e.Name()
+-	}
+-	return ""
+-}
+-
+-// busy holds the images read at once.
+-var busy = make(chan struct{}, 2)
+-
+-// Mask is the image of media type typ in base64 data with the values o
+-// masks covered.
+-func Mask(typ, data string, o redact.Options) Result {
+-	r := Result{Type: typ, Data: data}
+-	e := engine()
+-	if e == nil {
+-		r.Unread = ErrNoReader
+-		return r
+-	}
+-	sum := sha256.Sum256([]byte(data))
+-	lines, dp, err := readCached(e, sum, data)
++const MaxPixels = 16 << 20
++
++type Span struct {
++	Start, End int
++	Tag        string
++}
++
++func Mask(ctx context.Context, typ string, data []byte, scan func(string) ([]Span, error)) ([]byte, string, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, "", err
++	}
++	img, err := decode(data)
+ 	if err != nil {
+-		r.Unread = err
+-		return r
++		return nil, "", err
++	}
++	lines, err := read(ctx, rgba(img.img))
++	if err != nil {
++		return nil, "", err
++	}
++	return apply(ctx, typ, data, img, lines, scan)
++}
++
++func apply(ctx context.Context, typ string, data []byte, img decoded, lines []Line, scan func(string) ([]Span, error)) ([]byte, string, error) {
++	return applyWith(ctx, typ, data, img, lines, scan, cover)
++}
++
++func applyWith(ctx context.Context, typ string, data []byte, img decoded, lines []Line, scan func(string) ([]Span, error), paint func(decoded, []patch) (string, []byte, error)) ([]byte, string, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, "", err
++	}
++	if scan == nil {
++		return nil, "", errors.New("missing OCR scanner")
++	}
++	for _, l := range lines {
++		for _, w := range l {
++			if w.Box.Empty() || !w.Box.In(img.img.Bounds()) {
++				return nil, "", errors.New("invalid OCR bounds")
++			}
++		}
+ 	}
+ 	text, pos := textOf(lines)
++	spans, err := scan(text)
++	if err != nil {
++		return nil, "", err
++	}
++	if err := ctx.Err(); err != nil {
++		return nil, "", err
++	}
++	if len(spans) == 0 {
++		return data, typ, nil
++	}
+ 	var boxes []patch
+-	for _, p := range redact.Drawn(text, o) {
+-		r.Hits = append(r.Hits, p.Hit)
+-		if p.Hit.Action == redact.Warn {
+-			continue
+-		}
+-		boxes = append(boxes, patchesOf(lines, pos, text, p)...)
+-	}
+-	if len(boxes) == 0 {
+-		return r
+-	}
+-	key := outKey(sum, boxes)
+-	if out, ok := outs.get(key); ok {
+-		r.Type, r.Data = out.typ, out.data
+-		return r
+-	}
+-	var img decoded
+-	if dp != nil {
+-		img = *dp
+-	} else if img, err = decode(data); err != nil {
+-		r.Unread = err
+-		return r
+-	}
+-	t, b, err := cover(img, boxes)
++	for _, p := range spans {
++		if err := ctx.Err(); err != nil {
++			return nil, "", err
++		}
++		if p.Start < 0 || p.End <= p.Start || p.End > len(text) || !utf8.RuneStart(text[p.Start]) || (p.End < len(text) && !utf8.RuneStart(text[p.End])) {
++			return nil, "", errors.New("invalid OCR span")
++		}
++		ps := patchesOf(lines, pos, text, p)
++		if len(ps) == 0 {
++			return nil, "", errors.New("OCR span has no box")
++		}
++		boxes = append(boxes, ps...)
++	}
++	t, b, err := paint(img, boxes)
+ 	if err != nil {
+-		r.Unread = err
+-		return r
++		return nil, "", err
++	}
++	if err := ctx.Err(); err != nil {
++		return nil, "", err
+ 	}
+ 	if t == "" {
+ 		t = typ
+ 	}
+-	r.Type, r.Data = t, base64.StdEncoding.EncodeToString(b)
+-	outs.put(key, covered{r.Type, r.Data})
+-	return r
++	return b, t, nil
+ }
+ 
+ // decoded is an image as it came, and its format.
+@@ -185,31 +129,18 @@
+ 	format string
+ }
+ 
+-// decode is the image in base64 data.
+-func decode(data string) (decoded, error) {
+-	b, err := unbase64(data)
++func decode(b []byte) (decoded, error) {
++	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
+ 	if err != nil {
+-		return decoded{}, fmt.Errorf("its base64 can't be read: %w", err)
+-	}
+-	format := redact.ImageFormat(data)
+-	cfgOf := map[string]func([]byte) (image.Config, error){
+-		"png":  func(b []byte) (image.Config, error) { return png.DecodeConfig(bytes.NewReader(b)) },
+-		"jpeg": func(b []byte) (image.Config, error) { return jpeg.DecodeConfig(bytes.NewReader(b)) },
+-		"gif":  func(b []byte) (image.Config, error) { return gif.DecodeConfig(bytes.NewReader(b)) },
+-		"webp": func(b []byte) (image.Config, error) { return webp.DecodeConfig(bytes.NewReader(b)) },
+-	}[format]
+-	if cfgOf == nil {
+-		return decoded{}, errors.New("its format can't be read here (PNG, JPEG, GIF and WebP can)")
+-	}
+-	cfg, err := cfgOf(b)
+-	if err != nil {
+-		return decoded{}, fmt.Errorf("its %s can't be read: %w", format, err)
+-	}
+-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > MaxPixels {
++		return decoded{}, errors.New("unreadable image header")
++	}
++	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxPixels/cfg.Height {
+ 		return decoded{}, fmt.Errorf("it is %d×%d, larger than an image read here", cfg.Width, cfg.Height)
+ 	}
+ 	var img image.Image
+ 	switch format {
++	default:
++		return decoded{}, errors.New("unsupported image format")
+ 	case "png":
+ 		img, err = png.Decode(bytes.NewReader(b))
+ 	case "jpeg":
+@@ -299,19 +230,6 @@
+ 	return frames
+ }
+ 
+-// unbase64 is data decoded, padded or not, standard or URL-safe, with
+-// any line breaks in it.
+-func unbase64(data string) ([]byte, error) {
+-	if strings.ContainsAny(data, "\r\n \t") {
+-		data = strings.NewReplacer("\r", "", "\n", "", " ", "", "\t", "").Replace(data)
+-	}
+-	data = strings.TrimRight(data, "=")
+-	if strings.ContainsAny(data, "-_") {
+-		return base64.RawURLEncoding.DecodeString(data)
+-	}
+-	return base64.RawStdEncoding.DecodeString(data)
+-}
+-
+ // rgba is img as the readers take it.
+ func rgba(img image.Image) *image.RGBA {
+ 	if m, ok := img.(*image.RGBA); ok && m.Rect.Min == (image.Point{}) {
+@@ -321,21 +239,6 @@
+ 	m := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+ 	draw.Draw(m, m.Rect, img, b.Min, draw.Src)
+ 	return m
+-}
+-
+-// read is the lines e reads in the image in data, and the image decoded.
+-func read(e Engine, data string) ([]Line, decoded, error) {
+-	img, err := decode(data)
+-	if err != nil {
+-		return nil, decoded{}, err
+-	}
+-	busy <- struct{}{}
+-	defer func() { <-busy }()
+-	lines, err := e.Read(rgba(img.img))
+-	if err != nil {
+-		return nil, decoded{}, fmt.Errorf("%s couldn't read it: %w", e.Name(), err)
+-	}
+-	return lines, img, nil
+ }
+ 
+ // at is where a word is in textOf's text, and which it is.
+@@ -443,7 +346,7 @@
+ // characters, from its first to its last, and not the rest of the words
+ // it shares (key=sk-…'s key=, an email's "mail:" read as one word with
+ // it). Its placeholder goes in the widest of them.
+-func patchesOf(lines []Line, pos []at, text string, p redact.Place) []patch {
++func patchesOf(lines []Line, pos []at, text string, p Span) []patch {
+ 	var out []patch
+ 	line := -1
+ 	for _, w := range pos {
+@@ -470,7 +373,7 @@
+ 	}
+ 	if len(out) > 0 {
+ 		q := &out[widest]
+-		q.label = p.Hit.Placeholder
++		q.label = p.Tag
+ 		q.lo, q.hi = room(lines, q.box)
+ 	}
+ 	return out
+@@ -808,107 +711,3 @@
+ 	draw.Draw(n, b, img, b.Min, draw.Src)
+ 	return n
+ }
+-
+-// The caches: what was read in an image, by its base64's hash and the
+-// reader (PP-OCR downloaded or deleted reads it again), so a screenshot
+-// sent again on each turn of a conversation is read once; and an image as
+-// it went, by that hash and the boxes covered in it.
+-var (
+-	reads = newLRU[readKey, []Line](512, func([]Line) int { return 1 })
+-	outs  = newLRU[[32]byte, covered](64<<20, func(c covered) int { return len(c.data) + 64 })
+-)
+-
+-type covered struct{ typ, data string }
+-
+-type readKey struct {
+-	sum    [32]byte
+-	reader string
+-}
+-
+-func purge() {
+-	reads.clear()
+-	outs.clear()
+-}
+-
+-// readCached is the lines e reads in the image in data, read once for
+-// each image: the image decoded too when it was read now, nil when its
+-// lines were read before.
+-func readCached(e Engine, sum [32]byte, data string) ([]Line, *decoded, error) {
+-	k := readKey{sum, e.Name()}
+-	if l, ok := reads.get(k); ok {
+-		return l, nil, nil
+-	}
+-	lines, img, err := read(e, data)
+-	if err != nil {
+-		return nil, nil, err
+-	}
+-	reads.put(k, lines)
+-	return lines, &img, nil
+-}
+-
+-func outKey(sum [32]byte, boxes []patch) [32]byte {
+-	h := sha256.New()
+-	h.Write(sum[:])
+-	for _, p := range boxes {
+-		r := p.box
+-		fmt.Fprintf(h, "%d,%d,%d,%d,%q,%d,%d;", r.Min.X, r.Min.Y, r.Max.X, r.Max.Y, p.label, p.lo, p.hi)
+-	}
+-	var k [32]byte
+-	h.Sum(k[:0])
+-	return k
+-}
+-
+-// lru is a cache of at most max by size, the least used let go first.
+-type lru[K comparable, V any] struct {
+-	mu   sync.Mutex
+-	max  int
+-	n    int
+-	size func(V) int
+-	ll   *list.List
+-	at   map[K]*list.Element
+-}
+-
+-type entry[K comparable, V any] struct {
+-	k K
+-	v V
+-}
+-
+-func newLRU[K comparable, V any](max int, size func(V) int) *lru[K, V] {
+-	return &lru[K, V]{max: max, size: size, ll: list.New(), at: map[K]*list.Element{}}
+-}
+-
+-func (c *lru[K, V]) get(k K) (V, bool) {
+-	c.mu.Lock()
+-	defer c.mu.Unlock()
+-	if e, ok := c.at[k]; ok {
+-		c.ll.MoveToFront(e)
+-		return e.Value.(entry[K, V]).v, true
+-	}
+-	var zero V
+-	return zero, false
+-}
+-
+-func (c *lru[K, V]) put(k K, v V) {
+-	c.mu.Lock()
+-	defer c.mu.Unlock()
+-	if e, ok := c.at[k]; ok {
+-		c.n -= c.size(e.Value.(entry[K, V]).v)
+-		c.ll.Remove(e)
+-	}
+-	c.at[k] = c.ll.PushFront(entry[K, V]{k, v})
+-	c.n += c.size(v)
+-	for c.n > c.max && c.ll.Len() > 1 {
+-		e := c.ll.Back()
+-		c.n -= c.size(e.Value.(entry[K, V]).v)
+-		delete(c.at, e.Value.(entry[K, V]).k)
+-		c.ll.Remove(e)
+-	}
+-}
+-
+-func (c *lru[K, V]) clear() {
+-	c.mu.Lock()
+-	defer c.mu.Unlock()
+-	c.ll.Init()
+-	c.at = map[K]*list.Element{}
+-	c.n = 0
+-}
+--- a/internal/imgmask/imgmask_test.go
++++ b/internal/imgmask/imgmask_test.go
+@@ -2,670 +2,71 @@
+ 
+ import (
+ 	"bytes"
+-	"encoding/base64"
+ 	"errors"
+-	"fmt"
+ 	"image"
+-	"image/color"
+ 	"image/draw"
+-	"image/gif"
+-	"image/jpeg"
+ 	"image/png"
+ 	"slices"
+ 	"strings"
+-	"sync/atomic"
+ 	"testing"
+-
+-	"golang.org/x/image/font"
+-	"golang.org/x/image/font/gofont/goregular"
+-	"golang.org/x/image/font/opentype"
+-	"golang.org/x/image/math/fixed"
+-
+-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie/internal/redact"
+ )
+ 
+-// The values the fixtures show: a made-up key, an email and a phone
+-// number, none of them anyone's.
+-const (
+-	fakeKey   = "sk-proj-Da7aPr3f1xQm9Wt4Ry2Lk8Vn"
+-	fakeMail  = "li.wei@northwind-labs.io"
+-	fakePhone = "13912345678"
+-)
+-
+-var both = redact.Options{Secrets: true, Personal: true}
+-
+-// fake reads the words it was given, wherever they are, and counts its
+-// reads.
+-type fake struct {
+-	lines []Line
+-	err   error
+-	reads atomic.Int32
+-}
+-
+-func (f *fake) Name() string { return "fake" }
+-func (f *fake) Read(*image.RGBA) ([]Line, error) {
+-	f.reads.Add(1)
+-	return f.lines, f.err
+-}
+-
+-// words is a line of words, each 20px high, side by side from x.
+-func words(y int, ws ...string) Line {
+-	var l Line
+-	x := 10
+-	for i, w := range ws {
+-		l = append(l, Word{Text: w, Box: image.Rect(x, y, x+len(w)*9, y+20), Space: i > 0})
+-		x += len(w)*9 + 9
+-	}
+-	return l
+-}
+-
+-// blank is a w×h white image in format, as base64.
+-func blank(t testing.TB, format string, w, h int) string {
+-	t.Helper()
+-	m := image.NewRGBA(image.Rect(0, 0, w, h))
+-	draw.Draw(m, m.Rect, image.White, image.Point{}, draw.Src)
+-	return encode(t, format, m)
+-}
+-
+-func encode(t testing.TB, format string, m image.Image) string {
+-	t.Helper()
+-	var b bytes.Buffer
+-	var err error
+-	switch format {
+-	case "png":
+-		err = png.Encode(&b, m)
+-	case "jpeg":
+-		err = jpeg.Encode(&b, m, &jpeg.Options{Quality: 95})
+-	case "gif":
+-		err = gif.Encode(&b, m, nil)
+-	}
++func TestByteSpans(t *testing.T) {
++	lines, err := tsvLines([]byte("header\n5\t1\t1\t1\t1\t1\t0\t10\t30\t30\t95\t邮\n5\t1\t1\t1\t1\t2\t30\t10\t30\t30\t96\t箱\n5\t1\t1\t1\t1\t3\t80\t10\t200\t30\t90\ta＠test.org\n"))
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	return base64.StdEncoding.EncodeToString(b.Bytes())
+-}
+-
+-func decoded64(t testing.TB, data string) image.Image {
+-	t.Helper()
+-	d, err := decode(data)
++	m := image.NewRGBA(image.Rect(0, 0, 320, 50))
++	draw.Draw(m, m.Bounds(), image.White, image.Point{}, draw.Src)
++	img := decoded{m, "png"}
++	raw := []byte("original")
++	out, typ, err := apply(t.Context(), "image/png", raw, img, lines, func(text string) ([]Span, error) {
++		if text != "邮箱 a@test.org" {
++			t.Fatalf("OCR text %q", text)
++		}
++		return []Span{{len("邮箱 "), len(text), "EMAIL_1"}}, nil
++	})
++	if err != nil || typ != "image/png" {
++		t.Fatal(typ, err)
++	}
++	result, err := png.Decode(bytes.NewReader(out))
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	return d.img
+-}
+-
+-func dark(c color.Color) bool {
+-	r, g, b, _ := c.RGBA()
+-	return r < 0x2000 && g < 0x2000 && b < 0x2000
+-}
+-
+-// filled says every pixel of r in m is ink.
+-func filled(m image.Image, r image.Rectangle) bool {
+-	for y := r.Min.Y; y < r.Max.Y; y++ {
+-		for x := r.Min.X; x < r.Max.X; x++ {
+-			if !dark(m.At(x, y)) {
+-				return false
+-			}
++	if v, _, _, _ := result.At(80, 10).RGBA(); v != 0 {
++		t.Fatal("missing mask")
++	}
++	if v, _, _, _ := result.At(15, 10).RGBA(); v != 65535 {
++		t.Fatal("masked neighbour")
++	}
++	visible := false
++	for x := 80; x < 280; x++ {
++		if v, _, _, _ := result.At(x, 25).RGBA(); v > 0 {
++			visible = true
+ 		}
+ 	}
+-	return true
+-}
+-
+-// paintedOver says r in m is painted over, with its placeholder drawn in it
+-// or not: the box cover draws over r (grown as it grows a word's box) is
+-// ink at its edges, where no letter of a placeholder reaches but for a
+-// pixel or two, and in most of it.
+-func paintedOver(m image.Image, r image.Rectangle) bool {
+-	g := r.Inset(-max(2, int(float64(r.Dy())*pad+0.5))).Intersect(m.Bounds())
+-	edge, inkEdge := 0, 0
+-	for y := g.Min.Y; y < g.Max.Y; y++ {
+-		for x := g.Min.X; x < g.Max.X; x++ {
+-			if y != g.Min.Y && y != g.Max.Y-1 && x != g.Min.X && x != g.Max.X-1 {
+-				continue
+-			}
+-			edge++
+-			if dark(m.At(x, y)) {
+-				inkEdge++
+-			}
+-		}
++	if !visible {
++		t.Fatal("missing placeholder")
+ 	}
+-	ink := 0
+-	for y := r.Min.Y; y < r.Max.Y; y++ {
+-		for x := r.Min.X; x < r.Max.X; x++ {
+-			if dark(m.At(x, y)) {
+-				ink++
+-			}
+-		}
++	out, typ, err = apply(t.Context(), "image/png", raw, img, lines, func(string) ([]Span, error) { return nil, nil })
++	if err != nil || typ != "image/png" || !bytes.Equal(raw, out) {
++		t.Fatal("no hit changed original")
+ 	}
+-	return inkEdge*10 >= edge*9 && ink*2 > r.Dx()*r.Dy()
+-}
+-
+-// light says some pixel of r in m is light: a placeholder's letters.
+-func light(m image.Image, r image.Rectangle) bool {
+-	for y := r.Min.Y; y < r.Max.Y; y++ {
+-		for x := r.Min.X; x < r.Max.X; x++ {
+-			if r, g, b, _ := m.At(x, y).RGBA(); r > 0xc000 && g > 0xc000 && b > 0xc000 {
+-				return true
+-			}
+-		}
++	_, _, err = apply(t.Context(), "image/png", raw, img, lines, func(string) ([]Span, error) { return []Span{{1, 4, "x"}}, nil })
++	if err == nil {
++		t.Fatal("accepted partial UTF-8")
+ 	}
+-	return false
+-}
+-
+-// untouched says no pixel of r in m is ink.
+-func untouched(m image.Image, r image.Rectangle) bool {
+-	for y := r.Min.Y; y < r.Max.Y; y++ {
+-		for x := r.Min.X; x < r.Max.X; x++ {
+-			if dark(m.At(x, y)) {
+-				return false
+-			}
+-		}
+-	}
+-	return true
+-}
+-
+-// The words a value is in are covered with solid ink (its placeholder
+-// drawn in it where it fits), the words beside them are left, and the image keeps its size and its format: a PNG as a
+-// PNG, a JPEG as a JPEG, a GIF as a GIF, and a WebP, which nothing here
+-// writes, as a PNG under its new media type.
+-func TestMaskCoversTheValuesWords(t *testing.T) {
+-	const webp = "UklGRjQAAABXRUJQVlA4TCcAAAAvL8AFAA/wj/8n///jf/7jAYoBoIEyyd8ug77HBhDR/wlAXOaJDwEA" // 48×24, lossless
+-	f := &fake{}
+-	t.Cleanup(SetEngine(f))
+-	for _, c := range []struct {
+-		format, typ, data, wantType string
+-		w, h                        int
+-	}{
+-		{"png", "image/png", blank(t, "png", 400, 80), "image/png", 400, 80},
+-		{"jpeg", "image/jpeg", blank(t, "jpeg", 400, 80), "image/jpeg", 400, 80},
+-		{"gif", "image/gif", blank(t, "gif", 400, 80), "image/gif", 400, 80},
+-		{"webp", "image/webp", webp, "image/png", 48, 24},
+-	} {
+-		t.Run(c.format, func(t *testing.T) {
+-			purge()
+-			if c.format == "webp" {
+-				f.lines = []Line{{{Text: "to", Box: image.Rect(2, 2, 10, 10)}, {Text: "a@kelvarn.io", Box: image.Rect(26, 2, 44, 10), Space: true}}}
+-			} else {
+-				f.lines = []Line{words(10, "mail", fakeMail, "now"), words(45, "Build", "passed")}
+-			}
+-			r := Mask(c.typ, c.data, both)
+-			if r.Unread != nil {
+-				t.Fatal(r.Unread)
+-			}
+-			if r.Type != c.wantType || r.Data == c.data {
+-				t.Fatalf("type %q, changed %v", r.Type, r.Data != c.data)
+-			}
+-			if len(r.Hits) != 1 || r.Hits[0].Kind != "EMAIL" {
+-				t.Fatalf("hits %+v", r.Hits)
+-			}
+-			if got := redact.ImageFormat(r.Data); "image/"+got != c.wantType {
+-				t.Errorf("written as %q", got)
+-			}
+-			m := decoded64(t, r.Data)
+-			if m.Bounds() != image.Rect(0, 0, c.w, c.h) {
+-				t.Errorf("size %v", m.Bounds())
+-			}
+-			l := f.lines[0]
+-			if !paintedOver(m, l[1].Box) {
+-				t.Error("the email's word isn't covered")
+-			}
+-			if !untouched(m, l[0].Box) {
+-				t.Error("the word before it was covered too")
+-			}
+-			if c.format != "webp" && !untouched(m, image.Rect(10, 45, 200, 65)) {
+-				t.Error("the line with nothing in it was covered")
+-			}
+-		})
++	stop := errors.New("stop")
++	_, _, err = apply(t.Context(), "image/png", raw, img, lines, func(string) ([]Span, error) { return nil, stop })
++	if !errors.Is(err, stop) {
++		t.Fatal("lost scanner failure")
+ 	}
+ }
+ 
+-// With no reader, a reader that fails, or an image it can't open, an
+-// image is unread: as it came, nothing found in it, and never told as
+-// masked.
+-func TestMaskUnread(t *testing.T) {
+-	png1 := blank(t, "png", 40, 20)
+-	t.Run("no reader", func(t *testing.T) {
+-		t.Cleanup(SetEngine(nil))
+-		r := Mask("image/png", png1, both)
+-		if !errors.Is(r.Unread, ErrNoReader) || r.Data != png1 || len(r.Hits) != 0 {
+-			t.Errorf("%+v", r)
+-		}
+-		if Available() != "" {
+-			t.Errorf("Available %q", Available())
+-		}
+-	})
+-	f := &fake{lines: []Line{words(0, fakeMail)}}
+-	t.Cleanup(SetEngine(f))
+-	frames := func() string {
+-		g := &gif.GIF{}
+-		for range 2 {
+-			p := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.White, color.Black})
+-			g.Image, g.Delay = append(g.Image, p), append(g.Delay, 10)
+-		}
+-		var b bytes.Buffer
+-		if err := gif.EncodeAll(&b, g); err != nil {
+-			t.Fatal(err)
+-		}
+-		return base64.StdEncoding.EncodeToString(b.Bytes())
+-	}()
+-	for name, data := range map[string]string{
+-		"svg":          base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><text>` + fakeMail + `</text></svg>`)),
+-		"bad base64":   "iVBORw0KGgo!!!",
+-		"cut png":      png1[:len(png1)/2],
+-		"animated gif": frames,
+-	} {
+-		r := Mask("image/png", data, both)
+-		if r.Unread == nil || r.Data != data || len(r.Hits) != 0 {
+-			t.Errorf("%s: %+v", name, r)
+-		}
+-	}
+-	f.err = errors.New("the reader broke")
+-	if r := Mask("image/png", png1, both); r.Unread == nil || r.Data != png1 {
+-		t.Errorf("a failed read: %+v", r)
++func TestTesseractEnvironment(t *testing.T) {
++	t.Setenv("SERVER_SECRET", "private")
++	cmd := command(t.Context(), "--list-langs")
++	if !slices.Contains(cmd.Env, "OMP_THREAD_LIMIT=1") || strings.Contains(strings.Join(cmd.Environ(), " "), "SERVER_SECRET") {
++		t.Fatal("unsafe environment")
+ 	}
+ }
+-
+-// A value the user set to warn of is told and left as it is; one set to
+-// block is covered and told as blocked, for the request to be held back.
+-func TestMaskActions(t *testing.T) {
+-	f := &fake{lines: []Line{words(10, "mail", fakeMail)}}
+-	t.Cleanup(SetEngine(f))
+-	data := blank(t, "png", 400, 40)
+-	o := both
+-	o.Actions = map[string]string{"EMAIL": redact.Warn}
+-	r := Mask("image/png", data, o)
+-	if r.Data != data || len(r.Hits) != 1 || r.Hits[0].Action != redact.Warn {
+-		t.Errorf("warn: changed %v, hits %+v", r.Data != data, r.Hits)
+-	}
+-	o.Actions = map[string]string{"EMAIL": redact.Block}
+-	r = Mask("image/png", data, o)
+-	if r.Data == data || len(r.Hits) != 1 || r.Hits[0].Action != redact.Block {
+-		t.Errorf("block: changed %v, hits %+v", r.Data != data, r.Hits)
+-	}
+-}
+-
+-// An image sent again (a screenshot each turn of a conversation carries)
+-// is read once, and covered once.
+-func TestMaskReadsAnImageOnce(t *testing.T) {
+-	f := &fake{lines: []Line{words(10, fakeKey)}}
+-	t.Cleanup(SetEngine(f))
+-	data := blank(t, "png", 400, 40)
+-	first := Mask("image/png", data, both)
+-	for range 5 {
+-		if r := Mask("image/png", data, both); r.Data != first.Data || len(r.Hits) != 1 {
+-			t.Fatalf("again: %+v", r.Hits)
+-		}
+-	}
+-	if n := f.reads.Load(); n != 1 {
+-		t.Errorf("read %d times", n)
+-	}
+-	// told another way (a made-up key of its form, not a placeholder),
+-	// the same words are covered from the same read, with what they go
+-	// as now drawn in them
+-	o := both
+-	o.Shape = true
+-	if r := Mask("image/png", data, o); r.Data == first.Data || len(r.Hits) != 1 || r.Hits[0].Placeholder == first.Hits[0].Placeholder {
+-		t.Errorf("the other way drew the same: %+v", r.Hits)
+-	}
+-	if n := f.reads.Load(); n != 1 {
+-		t.Errorf("read %d times", n)
+-	}
+-}
+-
+-// A value is covered and not the rest of the word or line it is in, as
+-// tight as the reader tells where its characters are, and the box has
+-// the placeholder the value goes as drawn in it, which is kept for the
+-// replies: a reply naming it comes back with the value (rigentei on X).
+-func TestMaskDrawsThePlaceholder(t *testing.T) {
+-	const pre = "key="
+-	f := &fake{}
+-	t.Cleanup(SetEngine(f))
+-	data := blank(t, "png", 600, 80)
+-	for _, c := range []struct {
+-		name  string
+-		edges bool
+-	}{{"guessed", false}, {"read", true}} {
+-		t.Run(c.name, func(t *testing.T) {
+-			purge()
+-			l := words(10, "build", "ok", pre+fakeKey)
+-			w := &l[2]
+-			if c.edges {
+-				for i := range len(w.Text) + 1 {
+-					w.Edges = append(w.Edges, w.Box.Min.X+9*i)
+-				}
+-			}
+-			f.lines = []Line{l, words(45, "Build", "passed")}
+-			r := Mask("image/png", data, both)
+-			if len(r.Hits) != 1 || r.Hits[0].Kind != "API_KEY" {
+-				t.Fatalf("hits %+v", r.Hits)
+-			}
+-			ph := r.Hits[0].Placeholder
+-			if !strings.HasPrefix(ph, "{{API_KEY_") {
+-				t.Fatalf("placeholder %q", ph)
+-			}
+-			m := decoded64(t, r.Data)
+-			key := image.Rect(w.Box.Min.X+9*len(pre), w.Box.Min.Y, w.Box.Max.X, w.Box.Max.Y)
+-			// the key= before it: all of it as read, all but its = as guessed
+-			// (the box is grown 4px past the key's, and a guessed cut a
+-			// character more, 9px, give or take)
+-			keep := image.Rect(w.Box.Min.X, w.Box.Min.Y, key.Min.X-4, w.Box.Max.Y)
+-			if !c.edges {
+-				keep.Max.X -= 9 + 2
+-			}
+-			if !paintedOver(m, key) {
+-				t.Error("the key isn't covered")
+-			}
+-			if !untouched(m, keep) || !untouched(m, l[0].Box.Union(l[1].Box)) {
+-				t.Error("the words beside the key were covered too")
+-			}
+-			if !untouched(m, image.Rect(0, 40, 600, 80)) {
+-				t.Error("the line with nothing in it was covered")
+-			}
+-			if !light(m, key) {
+-				t.Error("no placeholder drawn in the key's box")
+-			}
+-			if got := redact.Restore("Rotate "+ph+" today", false); got != "Rotate "+fakeKey+" today" {
+-				t.Errorf("a reply naming it comes back as %q", got)
+-			}
+-		})
+-	}
+-	// a box too small to draw it in legibly is covered all the same, and
+-	// the value kept for the replies
+-	purge()
+-	f.lines = []Line{{{Text: fakeMail, Box: image.Rect(10, 10, 60, 16)}}}
+-	r := Mask("image/png", blank(t, "png", 100, 30), both)
+-	if len(r.Hits) != 1 {
+-		t.Fatalf("hits %+v", r.Hits)
+-	}
+-	m := decoded64(t, r.Data)
+-	if !filled(m, f.lines[0][0].Box) {
+-		t.Error("the small box isn't all ink")
+-	}
+-	if got := redact.Restore(r.Hits[0].Placeholder, false); got != fakeMail {
+-		t.Errorf("restored as %q", got)
+-	}
+-}
+-
+-// A reader's own edges for its characters are taken when they go left
+-// to right across the word, and left for a guess when they don't.
+-func TestBadEdgesGuessed(t *testing.T) {
+-	box := image.Rect(100, 0, 160, 10)
+-	// edges that leave a character no width are a reader's slip, not
+-	// where it is: the guess covers it
+-	w := Word{Text: "abcd", Box: box, Edges: []int{100, 160, 160, 160, 160}}
+-	if r := w.part("abcd", 3, 4); r.Empty() || r.Min.X > 145 || r.Max.X != 160 {
+-		t.Errorf("a reader's bad edges taken: %v", r)
+-	}
+-}
+-
+-// A guessed cut never leaves a character of the value outside its box,
+-// in the monospace text a terminal or an editor shows: a long name in
+-// capitals before the value (or after it) was guessed wider than it is,
+-// and the cut put inside the value.
+-func TestGuessedCutLeavesNoneOfTheValue(t *testing.T) {
+-	const cw = 9
+-	for _, c := range []struct{ pre, val, post string }{
+-		{"MY_VERY_LONG_PRODUCTION_DATABASE_PASSWORD=", "q7x2m9k4w1z8p3v6n5b0c7y2t4r8s1d6f3g9h2j5k8l1a4e7u0", ""},
+-		{"AWS_SECRET_ACCESS_KEY=", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", ""},
+-		{"pw:", "q7x2m9k4w1z8p3v6", ";EXPORTED_FOR_THE_PRODUCTION_ENVIRONMENT"},
+-		{"key=", "sk-0123456789abcdefghij", ""},
+-	} {
+-		typed := c.pre + c.val + c.post
+-		n := len(typed)
+-		w := Word{Text: typed, Box: image.Rect(100, 0, 100+n*cw, 20)}
+-		r := w.part(typed, len(c.pre), len(c.pre)+len(c.val))
+-		start, end := 100+len(c.pre)*cw, 100+(len(c.pre)+len(c.val))*cw
+-		if r.Min.X > start || r.Max.X < end {
+-			t.Errorf("%s…: box %d to %d, value at %d to %d", c.pre, r.Min.X, r.Max.X, start, end)
+-		}
+-		// and the name before it stays mostly in sight
+-		if c.pre != "" && r.Min.X < start-2*cw {
+-			t.Errorf("%s…: box starts at %d, %d characters before the value", c.pre, r.Min.X, (start-r.Min.X)/cw)
+-		}
+-	}
+-}
+-
+-// Words of a script written without spaces are joined without one, so a
+-// value split into characters by the reader is found whole.
+-func TestTextOfJoinsAsWritten(t *testing.T) {
+-	lines := []Line{
+-		{{Text: "电"}, {Text: "话", Space: spaced("电", "话")}, {Text: fakePhone, Space: spaced("话", fakePhone)}},
+-		{{Text: "mail"}, {Text: fakeMail, Space: true}},
+-	}
+-	text, pos := textOf(lines)
+-	if text != "电话 "+fakePhone+"\nmail "+fakeMail {
+-		t.Errorf("text %q", text)
+-	}
+-	if len(pos) != 5 || text[pos[2].start:pos[2].end] != fakePhone || pos[4].line != 1 {
+-		t.Errorf("at %+v", pos)
+-	}
+-}
+-
+-// A value a reader read with dashes for its hyphens, or with full-width
+-// @ and dots, is found as typed, and its words covered.
+-func TestMaskReadsAsTyped(t *testing.T) {
+-	f := &fake{lines: []Line{words(10, "key", "sk—proj—Da7aPr3f1xQm9Wt4Ry2Lk8Vn"), words(40, "li．wei＠northwind‐labs．io")}}
+-	t.Cleanup(SetEngine(f))
+-	r := Mask("image/png", blank(t, "png", 500, 70), both)
+-	kinds := map[string]bool{}
+-	for _, h := range r.Hits {
+-		kinds[h.Kind] = true
+-	}
+-	if !kinds["API_KEY"] || !kinds["EMAIL"] {
+-		t.Fatalf("hits %+v", r.Hits)
+-	}
+-	m := decoded64(t, r.Data)
+-	if !paintedOver(m, f.lines[0][1].Box) || !paintedOver(m, f.lines[1][0].Box) || !untouched(m, f.lines[0][0].Box) {
+-		t.Error("covered the wrong words")
+-	}
+-}
+-
+-// screenshot is a PNG of lines of text as a terminal shows them, in Go's
+-// own font: dark on light, or light on dark.
+-func screenshot(t testing.TB, w, h int, darkTheme bool, lines ...string) string {
+-	t.Helper()
+-	ft, err := opentype.Parse(goregular.TTF)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	face, err := opentype.NewFace(ft, &opentype.FaceOptions{Size: 26, DPI: 72, Hinting: font.HintingFull})
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	defer face.Close()
+-	bg, fg := color.Color(color.RGBA{250, 250, 247, 255}), color.Color(color.RGBA{30, 30, 30, 255})
+-	if darkTheme {
+-		bg, fg = color.RGBA{28, 30, 36, 255}, color.RGBA{220, 223, 228, 255}
+-	}
+-	m := image.NewRGBA(image.Rect(0, 0, w, h))
+-	draw.Draw(m, m.Rect, image.NewUniform(bg), image.Point{}, draw.Src)
+-	d := font.Drawer{Dst: m, Src: image.NewUniform(fg), Face: face}
+-	for i, l := range lines {
+-		d.Dot = fixed.P(24, 48+i*44)
+-		d.DrawString(l)
+-	}
+-	return encode(t, "png", m)
+-}
+-
+-// realReaders are the real readers there are here: this system's own
+-// (none on Linux without tesseract), and PP-OCR where its files are
+-// (ppTestFiles). The test is skipped with neither.
+-func realReaders(t testing.TB) []Engine {
+-	t.Helper()
+-	var out []Engine
+-	if e := platform(); e != nil {
+-		out = append(out, e)
+-	}
+-	if _, _, _, ok := ppTestFiles(); ok {
+-		out = append(out, ppEngine{})
+-	}
+-	if len(out) == 0 {
+-		t.Skip("this system has no reader, and no PP-OCR files are given")
+-	}
+-	return out
+-}
+-
+-// useReader has images read by e for the test; PP-OCR from ppTestFiles.
+-func useReader(t testing.TB, e Engine) {
+-	t.Helper()
+-	if _, ok := e.(ppEngine); ok {
+-		usePPTestFiles(t)
+-	}
+-	t.Cleanup(SetEngine(e))
+-}
+-
+-// readText is every word e reads in m, a line a line.
+-func readText(t testing.TB, e Engine, m image.Image) (string, []Line) {
+-	t.Helper()
+-	lines, err := e.Read(rgba(m))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	text, _ := textOf(lines)
+-	return text, lines
+-}
+-
+-// boxOf is the box of the word e read that has s in it.
+-func boxOf(lines []Line, s string) (image.Rectangle, bool) {
+-	for _, l := range lines {
+-		for _, w := range l {
+-			if strings.Contains(asTyped(w.Text), s) {
+-				return w.Box, true
+-			}
+-		}
+-	}
+-	return image.Rectangle{}, false
+-}
+-
+-// On each real reader, a generated screenshot with a made-up key, an
+-// email and a phone number in it goes with all three covered: read
+-// again, none of them is there, each is read as its placeholder, and
+-// the words beside them and the line with nothing to mask are still
+-// read as they were.
+-func TestMaskRealScreenshot(t *testing.T) {
+-	for _, e := range realReaders(t) {
+-		t.Run(e.Name(), func(t *testing.T) {
+-			useReader(t, e)
+-			for _, darkTheme := range []bool{false, true} {
+-				purge()
+-				data := screenshot(t, 1100, 260, darkTheme,
+-					"export OPENAI_API_KEY="+fakeKey,
+-					"contact: "+fakeMail,
+-					"phone "+fakePhone,
+-					"Build passed in 12 seconds",
+-				)
+-				before, lines := readText(t, e, decoded64(t, data))
+-				for _, v := range []string{fakeMail, fakePhone, "Build passed"} {
+-					if !strings.Contains(before, v) {
+-						t.Fatalf("dark %v: %s didn't read %q in the original:\n%s", darkTheme, e.Name(), v, before)
+-					}
+-				}
+-				if !strings.Contains(before, "sk-proj-") {
+-					t.Fatalf("dark %v: the key wasn't read:\n%s", darkTheme, before)
+-				}
+-				r := Mask("image/png", data, both)
+-				if r.Unread != nil {
+-					t.Fatal(r.Unread)
+-				}
+-				kinds := map[string]bool{}
+-				for _, h := range r.Hits {
+-					kinds[h.Kind] = true
+-				}
+-				if !kinds["API_KEY"] || !kinds["EMAIL"] || !kinds["PHONE"] {
+-					t.Errorf("dark %v: found %v in\n%s", darkTheme, kinds, before)
+-				}
+-				out := decoded64(t, r.Data)
+-				if out.Bounds() != image.Rect(0, 0, 1100, 260) || r.Type != "image/png" {
+-					t.Errorf("as %s %v", r.Type, out.Bounds())
+-				}
+-				for _, v := range []string{"sk-proj-", fakeMail, fakePhone} {
+-					if _, ok := boxOf(lines, v); !ok {
+-						t.Fatalf("no word with %q", v)
+-					}
+-				}
+-				after, _ := readText(t, e, out)
+-				// what is drawn over each value is read as its placeholder,
+-				// which a reply naming it brings back: but for the letters a
+-				// reader takes for one another (Vision reads Go Mono's I as
+-				// ] now and then), and for two slips at most (Vision has
+-				// read a 3 as } and put a comma after EMAIL)
+-				for _, h := range r.Hits {
+-					if near(alike(after), alike(strings.Trim(h.Placeholder, "{}"))) > 2 {
+-						t.Errorf("dark %v: %s's placeholder %s isn't read in the masked image:\n%s", darkTheme, h.Kind, h.Placeholder, after)
+-					}
+-				}
+-				// and the words it shared a line or a word with still are:
+-				// whole where the reader tells where each character is,
+-				// and but for the character at the cut where it is guessed
+-				// (part). Read as alike, and with no _ or space, since a
+-				// reader drops one now and then from a line with a
+-				// placeholder in it.
+-				name := "OPENAI_API_KEY"
+-				if _, ok := e.(ppEngine); !ok {
+-					name = "OPENAI_API_K"
+-				}
+-				bare := strings.NewReplacer("_", "", " ", "")
+-				for _, v := range []string{name, "contact:", "phone"} {
+-					if !strings.Contains(alike(bare.Replace(after)), alike(bare.Replace(v))) {
+-						t.Errorf("dark %v: %q isn't read any more:\n%s", darkTheme, v, after)
+-					}
+-				}
+-				for _, v := range []string{fakeMail, fakePhone, "13912", "northwind", "sk-proj", "Da7aPr3f"} {
+-					if strings.Contains(after, v) {
+-						t.Errorf("dark %v: %q is read in the masked image:\n%s", darkTheme, v, after)
+-					}
+-				}
+-				if !strings.Contains(after, "Build passed") {
+-					t.Errorf("dark %v: the line with nothing in it isn't read any more:\n%s", darkTheme, after)
+-				}
+-			}
+-		})
+-	}
+-}
+-
+-// near is how few edits make pat out of some part of text.
+-func near(text, pat string) int {
+-	t, p := []rune(text), []rune(pat)
+-	prev := make([]int, len(t)+1) // a match may start anywhere: row 0 is 0
+-	for i := 1; i <= len(p); i++ {
+-		cur := make([]int, len(t)+1)
+-		cur[0] = i
+-		for j := 1; j <= len(t); j++ {
+-			sub := prev[j-1]
+-			if p[i-1] != t[j-1] {
+-				sub++
+-			}
+-			cur[j] = min(sub, prev[j]+1, cur[j-1]+1)
+-		}
+-		prev = cur
+-	}
+-	return slices.Min(prev)
+-}
+-
+-// alike is s in lower case with the letters a reader takes for one
+-// another made one.
+-func alike(s string) string {
+-	return strings.NewReplacer("]", "l", "[", "l", "|", "l", "!", "l", "1", "l", "i", "l", "0", "o").Replace(strings.ToLower(s))
+-}
+-
+-// BenchmarkMaskScreenshot is what masking a screenshot costs on each
+-// real reader, read afresh each time (no cache): a 1440×900 window
+-// with a key, an email and a phone number among twenty lines.
+-func BenchmarkMaskScreenshot(b *testing.B) {
+-	lines := []string{"$ make test", "ok  github.com/acme/api  4.2s", "contact: " + fakeMail, "export OPENAI_API_KEY=" + fakeKey, "phone " + fakePhone}
+-	for i := range 15 {
+-		lines = append(lines, fmt.Sprintf("go: downloading example.com/module%d v1.2.%d done in 120ms", i, i))
+-	}
+-	data := screenshot(b, 1440, 900, true, lines...)
+-	for _, e := range realReaders(b) {
+-		b.Run(e.Name(), func(b *testing.B) {
+-			useReader(b, e)
+-			for range b.N {
+-				purge()
+-				if r := Mask("image/png", data, both); r.Unread != nil || r.Data == data {
+-					b.Fatalf("unread %v", r.Unread)
+-				}
+-			}
+-		})
+-	}
+-}
+--- a/internal/imgmask/tesseract_other.go
++++ b/internal/imgmask/tesseract_other.go
+@@ -1,4 +1,5 @@
+-//go:build !darwin && !windows
++// Adapted from github.com/yetone/magpie/internal/imgmask.
++// Copyright (c) 2026 yetone. MIT license, see ../../LICENSE.
+ 
+ package imgmask
+ 
+@@ -10,60 +11,53 @@
+ 	"image"
+ 	"image/png"
+ 	"os/exec"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+-
+-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie/internal/proc"
+ )
+ 
+-// platform is Tesseract, where it is installed: Linux has no reader of
+-// its own. With none on PATH images are unread.
+-func platform() Engine {
+-	path, err := exec.LookPath("tesseract")
+-	if err != nil {
+-		return nil
+-	}
+-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+-	defer cancel()
+-	out, err := proc.CommandContext(ctx, path, "--list-langs").Output()
+-	if err != nil {
+-		return nil
+-	}
+-	var langs []string
+-	for _, l := range strings.Fields(string(out)) {
+-		if l == "eng" || l == "chi_sim" {
+-			langs = append(langs, l)
+-		}
+-	}
+-	if len(langs) == 0 {
+-		return nil
+-	}
+-	return tesseract{path, strings.Join(langs, "+")}
++func command(ctx context.Context, args ...string) *exec.Cmd {
++	cmd := exec.CommandContext(ctx, "tesseract", args...)
++	cmd.Env = []string{"OMP_THREAD_LIMIT=1", "LC_ALL=C"}
++	return cmd
+ }
+ 
+-type tesseract struct{ path, langs string }
++func Available() bool {
++	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
++	defer cancel()
++	out, err := command(ctx, "--list-langs").Output()
++	if err != nil {
++		return false
++	}
++	langs := strings.Fields(string(out))
++	return slices.Contains(langs, "eng") && slices.Contains(langs, "chi_sim")
++}
+ 
+-func (t tesseract) Name() string { return "Tesseract (" + t.langs + ")" }
+-
+-func (t tesseract) Read(img *image.RGBA) ([]Line, error) {
++func read(ctx context.Context, img *image.RGBA) ([]Line, error) {
++	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
++	defer cancel()
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	var in bytes.Buffer
+ 	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&in, img); err != nil {
+ 		return nil, err
+ 	}
+-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+-	defer cancel()
+-	cmd := proc.CommandContext(ctx, t.path, "stdin", "stdout", "-l", t.langs, "tsv")
++	cmd := command(ctx, "stdin", "stdout", "-l", "eng+chi_sim", "tsv")
+ 	cmd.Stdin = &in
+ 	var stderr strings.Builder
+ 	cmd.Stderr = &stderr
+ 	out, err := cmd.Output()
+-	if err != nil {
+-		msg := strings.TrimSpace(stderr.String())
+-		if msg == "" {
+-			msg = err.Error()
+-		}
+-		return nil, errors.New("tesseract: " + msg)
++	if ctx.Err() != nil {
++		return nil, ctx.Err()
++	}
++	// Tesseract can continue with just one language when the other fails.
++	if err != nil || strings.Contains(stderr.String(), "Failed loading language") || strings.Contains(stderr.String(), "Error opening data file") {
++		return nil, errors.New("tesseract failed")
++	}
++	if !bytes.HasPrefix(out, []byte("level\tpage_num\t")) {
++		return nil, errors.New("invalid OCR response")
+ 	}
+ 	return tsvLines(out)
+ }
+@@ -75,14 +69,18 @@
+ 	last := ""
+ 	for i, row := range strings.Split(string(tsv), "\n") {
+ 		f := strings.Split(strings.TrimRight(row, "\r"), "\t")
+-		if i == 0 || len(f) < 12 || f[0] != "5" {
++		if i == 0 || f[0] != "5" {
+ 			continue
+ 		}
++		if len(f) < 12 {
++			return nil, fmt.Errorf("tesseract: incomplete row %d", i)
++		}
++
+ 		n := make([]int, 10)
+ 		for j := range n {
+ 			v, err := strconv.Atoi(f[j])
+ 			if err != nil {
+-				return nil, fmt.Errorf("tesseract: row %d: %w", i, err)
++				return nil, fmt.Errorf("tesseract: invalid row %d", i)
+ 			}
+ 			n[j] = v
+ 		}
+--- a/internal/pii/guard/bert.go
++++ b/internal/pii/guard/bert.go
+@@ -1,6 +1,7 @@
+ package guard
+ 
+ import (
++	"context"
+ 	"fmt"
+ 	"math"
+ 	"slices"
+@@ -23,14 +24,15 @@
+ 	maxPos = 512
+ )
+ 
+-// qmat is a quantized weight [k, n], kept by column (w[c*k : c*k+k]) so
+-// that each output is one contiguous dot product.
++// qmat is a quantized weight [k, n], stored by column for dot4 or in
++// 16-column tiles for a matching packed kernel.
+ type qmat struct {
+-	k, n  int
+-	w     []int8
+-	scale []float32
+-	zp    []int32
+-	sum   []int32 // each column's sum of w
++	k, n   int
++	w      []int8
++	packed bool
++	scale  []float32
++	zp     []int32
++	sum    []int32 // each column's sum of w
+ 	// src is w as the model has it, [k, n_i] by row, until fillMats
+ 	// lays it out
+ 	src [][]byte
+@@ -112,11 +114,7 @@
+ 		for c := range zp {
+ 			zp[c] = int32(z.raw[c])
+ 		}
+-		word := q.raw
+-		if !q.mapped {
+-			// a copy: raw is a slice of the whole data file, let go after
+-			word = slices.Clone(word)
+-		}
++		word := slices.Clone(q.raw)
+ 		return word, s.floats(), zp
+ 	}
+ 	emb := func(name string, rows int64) []float32 {
+@@ -183,13 +181,13 @@
+ 	if missing != nil {
+ 		return nil, missing
+ 	}
+-	fillMats(path+".prep", nt.mats())
++	fillMats(nt.mats())
+ 	return nt, nil
+ }
+ 
+-// quant is DynamicQuantizeLinear: x as uint8 over its range (0 always in
+-// it), with its scale and zero point, as ONNX Runtime computes them.
+-func quant(x []float32) (q []uint8, scale float32, zp int32) {
++// quantParams returns DynamicQuantizeLinear's scale and zero point for
++// mapping the input range (including 0) to uint8.
++func quantParams(x []float32) (scale float32, zp int32) {
+ 	lo, hi := rangeOf(x)
+ 	scale = float32(1)
+ 	if hi != lo {
+@@ -197,6 +195,11 @@
+ 	}
+ 	z := min(float32(255), max(float32(0), 0-lo/scale))
+ 	zp = int32(math.RoundToEven(float64(z)))
++	return scale, zp
++}
++
++func quant(x []float32) (q []uint8, scale float32, zp int32) {
++	scale, zp = quantParams(x)
+ 	q = make([]uint8, len(x))
+ 	for i, v := range x {
+ 		r := int32(math.RoundToEven(float64(v/scale))) + zp
+@@ -207,10 +210,13 @@
+ 
+ // matmul is x [rows, m.k] quantized, times m: float32(Σ (x-xz)(w-wz)) *
+ // (xs*ws), as MatMulInteger, Cast and Mul do it, in out [rows, m.n], over
+-// t goroutines. The
+-// kernels take int8 on both sides, so x's uint8 q goes as q-128, and
+-// Σ q·w = Σ (q-128)·w + 128·Σ w.
+-func (m *qmat) matmul(x []float32, rows, t int) []float32 {
++// t goroutines. The packed kernel uses the window's q16 scratch space.
++func (m *qmat) matmul(x, dst []float32, q16 []int16, rows, t int) []float32 {
++	if m.packed {
++		return packedMatmul(m, x, dst, q16, rows, t)
++	}
++	// The dot4 kernels take int8 on both sides, so x's uint8 q goes
++	// as q-128, and Σ q·w = Σ (q-128)·w + 128·Σ w.
+ 	q, xs, xz := quant(x)
+ 	s := make([]int8, len(q))
+ 	xsum := make([]int32, rows)
+@@ -222,7 +228,7 @@
+ 		}
+ 		xsum[r] = sum
+ 	}
+-	out := make([]float32, rows*m.n)
++	out := dst[:rows*m.n]
+ 	groups := (m.n + 3) / 4
+ 	parallel(t, groups, func(g0, g1 int) {
+ 		var acc [4]int32
+@@ -299,7 +305,13 @@
+ // maxPos tokens with its <s> and </s>: [len(ids), labels], read over procs
+ // goroutines.
+ func (nt *net) logits(ids []int, procs int) []float32 {
+-	return nt.encode(nt.embed(ids, 0), len(ids), procs)
++	return nt.logitsContext(context.Background(), ids, procs)
++}
++func (nt *net) logitsContext(ctx context.Context, ids []int, procs int) []float32 {
++	if ctx.Err() != nil {
++		return nil
++	}
++	return nt.encode(ctx, nt.embed(ids, 0), len(ids), procs)
+ }
+ 
+ // embed is the layer-normed embeddings of ids, [len(ids), hidden], in a
+@@ -326,9 +338,12 @@
+ 
+ // encode is the classifier's scores for embeddings x of n tokens, over
+ // procs goroutines.
+-func (nt *net) encode(x []float32, n, procs int) []float32 {
+-	x = nt.hidden(x, n, procs)
+-	out := nt.cls.matmul(x, n, procs)
++func (nt *net) encode(ctx context.Context, x []float32, n, procs int) []float32 {
++	x = nt.hidden(ctx, x, n, procs)
++	if x == nil {
++		return nil
++	}
++	out := nt.cls.matmul(x, make([]float32, n*nt.labels), nil, n, procs)
+ 	for t := 0; t < n; t++ {
+ 		row := out[t*nt.labels : t*nt.labels+nt.labels]
+ 		for i := range row {
+@@ -340,26 +355,43 @@
+ 
+ // hidden is the encoder's last hidden state for embeddings x of n tokens,
+ // [n, hidden], over procs goroutines.
+-func (nt *net) hidden(x []float32, n, procs int) []float32 {
++func (nt *net) hidden(request context.Context, x []float32, n, procs int) []float32 {
++	// These buffers belong to just this window. Attention consumes qkv
++	// before the same space is used for h. Each parallel step joins all
++	// workers before its buffers are reused in the next step.
++	rows := paddedRows(n)
++	var q16 []int16
++	if packedMatmul != nil {
++		q16 = make([]int16, rows*inter)
++	}
++	wide := make([]float32, rows*inter)
++	attn := make([]float32, rows*hidden)
++	next := make([]float32, rows*hidden)
++	ctx := make([]float32, n*hidden)
++	v := make([]float32, n*hidden)
++	kt := make([]float32, ((n+15)&^15)*hidden)
+ 	for i := range nt.layers {
++		if request.Err() != nil {
++			return nil
++		}
+ 		l := &nt.layers[i]
+-		qkv := l.qkv.matmul(x, n, procs)
++		qkv := l.qkv.matmul(x, wide, q16, n, procs)
+ 		for t := 0; t < n; t++ {
+ 			row := qkv[t*3*hidden : t*3*hidden+3*hidden]
+ 			for i, b := range l.qkvBias {
+ 				row[i] += b
+ 			}
+ 		}
+-		ctx := attention(qkv, n, procs)
+-		a := l.attnOut.matmul(ctx, n, procs)
++		attention(qkv, kt, v, ctx, n, procs)
++		a := l.attnOut.matmul(ctx, attn, q16, n, procs)
+ 		skipNorm(a, x, n, l.attnBias, l.ln1w, l.ln1b)
+ 		x = a
+-		h := l.up.matmul(x, n, procs)
++		h := l.up.matmul(x, wide, q16, n, procs)
+ 		for t := 0; t < n; t++ {
+ 			row := h[t*inter : t*inter+inter]
+ 			geluRow(row, l.upBias, l.smooth)
+ 		}
+-		o := l.down.matmul(h, n, procs)
++		o := l.down.matmul(h, next, q16, n, procs)
+ 		skipNorm(o, x, n, l.downBias, l.ln2w, l.ln2b)
+ 		x = o
+ 	}
+@@ -381,22 +413,17 @@
+ // attention is the self-attention of qkv [n, 3*hidden] (Q, K, V side by
+ // side, each head's 32 columns together), every token seeing every other.
+ // It runs over procs goroutines.
+-func attention(qkv []float32, n, procs int) []float32 {
++func attention(qkv, kt, v, ctx []float32, n, procs int) {
+ 	const d = hidden / heads
+ 	scale := float32(1 / math.Sqrt(d))
+-	ctx := make([]float32, n*hidden)
+-	// Each head's q and v laid out [n][d], and its k transposed, [d][np]
++	// Each head's v laid out [n][d], and its k transposed, [d][np]
+ 	// with np = n rounded up to 16 (the rest zero), so the kernels read
+ 	// contiguous rows.
+ 	np := (n + 15) &^ 15
+-	q := make([]float32, heads*n*d)
+-	kt := make([]float32, heads*d*np)
+-	v := make([]float32, heads*n*d)
+ 	for t := 0; t < n; t++ {
+ 		row := qkv[t*3*hidden : t*3*hidden+3*hidden]
+ 		for h := 0; h < heads; h++ {
+ 			o := (h*n + t) * d
+-			copy(q[o:o+d], row[h*d:h*d+d])
+ 			copy(v[o:o+d], row[2*hidden+h*d:2*hidden+h*d+d])
+ 			for i, x := range row[hidden+h*d : hidden+h*d+d] {
+ 				kt[(h*d+i)*np+t] = x
+@@ -408,7 +435,8 @@
+ 		var qs, c [d]float32
+ 		for j := a; j < b; j++ {
+ 			h, t := j/n, j%n
+-			for i, x := range q[(h*n+t)*d : (h*n+t)*d+d] {
++			start := t*3*hidden + h*d
++			for i, x := range qkv[start : start+d] {
+ 				qs[i] = x * scale
+ 			}
+ 			scores(&qs, kt[h*d*np:(h+1)*d*np], p)
+@@ -428,5 +456,4 @@
+ 			copy(ctx[t*hidden+h*d:t*hidden+h*d+d], c[:])
+ 		}
+ 	})
+-	return ctx
+-}
++}
+--- a/internal/pii/guard/guard.go
++++ b/internal/pii/guard/guard.go
+@@ -1,22 +1,15 @@
+-// Package guard runs AstrLink Guard (QuantumNous/astrlink-guard,
+-// Apache-2.0), a token classifier for secrets and personal data in Chinese
+-// and English text: its int8 ONNX model (37 MB) read by onnx.go and run
+-// by bert.go on the CPU in Go, on an Apple silicon Mac by CoreML
+-// (coreml.go), or on Windows or Linux with an Intel NPU by Level Zero
+-// (npu.go), its tokenizer by tokenizer.go. Nothing is started.
++// Package guard runs AstrLink Guard (QuantumNous/astrlink-guard, Apache-2.0).
++// Adapted from Magpie for CPU-only inference with verified, in-memory weights.
+ package guard
+ 
+ import (
+-	"errors"
++	"context"
+ 	"fmt"
+ 	"math"
+ 	"path/filepath"
+ 	"runtime"
+ 	"sync"
+ 	"sync/atomic"
+-
+-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie/internal/pii/guard/coreml"
+-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie/internal/pii/guard/levelzero"
+ )
+ 
+ // labels are the model's BIO tags, by output index (its labels.json).
+@@ -27,56 +20,10 @@
+ 	"B-private_address", "I-private_address", "B-private_date", "I-private_date",
+ 	"B-private_person", "I-private_person"}
+ 
+-// Files are the model's files Load reads, in its folder.
+-var Files = []string{"model_int8.onnx", "model_int8.onnx_data", "tokenizer.json"}
+-
+ // Model is the model, loaded.
+ type Model struct {
+ 	tok *tokenizer
+ 	net *net
+-	ml  *coreml.Model // nil where CoreML isn't, or couldn't be made
+-	// MLErr is why CoreML isn't used, on a Mac.
+-	MLErr error
+-	// mlFail is why CoreML's last read failed and bert.go read the window
+-	// instead; nil once one doesn't.
+-	mlFail atomic.Pointer[string]
+-	npu    *levelzero.Model // nil where no Intel NPU is, or it couldn't be opened
+-	hasNPU bool
+-	// NPUErr is why the Intel NPU isn't used, where one is present.
+-	NPUErr  error
+-	npuFail atomic.Pointer[string]
+-}
+-
+-// HasNPU reports whether this computer has an Intel NPU the model tried to use.
+-func (m *Model) HasNPU() bool { return m.hasNPU }
+-
+-// Backend is what reads the model now, as Settings › Privacy names it:
+-// via "CoreML" on the device its compute plan puts most of the program
+-// on ("Neural Engine", "GPU" or "CPU"; "" where the plan can't be read),
+-// via "Level Zero" on an Intel NPU, or bert.go on the CPU (via ""), and
+-// then why not CoreML or the NPU where one is present: it
+-// couldn't be made, or its last read failed. Settings said "on the CPU"
+-// while CoreML read every window (yyhhyyyyyy on Discord, 10-27).
+-func (m *Model) Backend() (via, device string, err error) {
+-	if m.ml != nil {
+-		if e := m.mlFail.Load(); e != nil {
+-			return "", "CPU", errors.New(*e)
+-		}
+-		return "CoreML", m.ml.Device, nil
+-	}
+-	if m.npu != nil {
+-		if e := m.npuFail.Load(); e != nil {
+-			return "", "CPU", errors.New(*e)
+-		}
+-		return "Level Zero", m.npu.Device, nil
+-	}
+-	if coreml.Available {
+-		return "", "CPU", m.MLErr
+-	}
+-	if m.hasNPU {
+-		return "", "CPU", m.NPUErr
+-	}
+-	return "", "CPU", nil
+ }
+ 
+ // Span is what the model found: text[Start:End], a Label of its (email,
+@@ -119,71 +66,15 @@
+ 		return nil, fmt.Errorf("model: %d labels, not %d", nt.labels, len(labels))
+ 	}
+ 	m := &Model{tok: tok, net: nt}
+-	m.ml, m.MLErr = openCoreML(dir, nt)
+-	if m.ml == nil {
+-		m.npu, m.hasNPU, m.NPUErr = openNPU(dir, nt)
+-		if m.npu != nil {
+-			if err := m.npuAgrees(); err != nil {
+-				m.npu.Close()
+-				m.npu, m.NPUErr = nil, err
+-			}
+-		}
+-	}
+ 	return m, nil
+ }
+ 
+-// Close lets go of the CoreML program or the NPU graph the model reads
+-// on, at once and once, after a window being read on it: one read after
+-// is read on the CPU. Whoever loaded the model closes it when it lets the
+-// model go; nothing closes it on the garbage collector's say (#9335).
+-func (m *Model) Close() {
+-	if m.ml != nil {
+-		m.ml.Close()
+-	}
+-	if m.npu != nil {
+-		m.npu.Close()
+-	}
+-}
+-
+-// logits are the network's scores for ids, from CoreML when it is there
+-// and the window is long enough to gain by it, else over procs goroutines
+-// (0: as many of cores as are free, holding them while it reads).
+-func (m *Model) logits(ids []int, procs int) []float32 {
+-	if m.ml != nil && len(ids) >= coremlMin {
+-		lg, err := coremlRead(m.ml, m.net, ids)
+-		switch {
+-		case err == nil:
+-			m.mlFail.Store(nil)
+-			return lg
+-		case !errors.Is(err, coreml.ErrClosed): // closed is let go, not failed
+-			e := err.Error()
+-			m.mlFail.Store(&e)
+-		}
+-	}
+-	if m.npu != nil && len(ids) >= npuMin {
+-		lg, err := npuRead(m.npu, m.net, ids)
+-		switch {
+-		case err == nil:
+-			m.npuFail.Store(nil)
+-			return lg
+-		case !errors.Is(err, levelzero.ErrClosed):
+-			e := err.Error()
+-			m.npuFail.Store(&e)
+-		}
+-	}
+-	if procs == 0 { // CoreML's reader: a core of cores, and all that are free
+-		procs = take(Cores())
+-		defer give(procs)
+-	}
+-	return m.net.logits(ids, procs)
+-}
+-
+-// Cores is how many cores the model reads on at most: half of them, and
+-// never more than 4. It reads beside the agents and everything else on
+-// the computer, and on all of them a long history unread kept every core
+-// busy for as long as requests came (xinvxueyuan and shensmart on Discord,
+-// 10-28: a 32-core Linux box spent 45 CPU seconds on each request).
+-func Cores() int { return max(1, min(4, runtime.GOMAXPROCS(0)/2)) }
++// In the gateway reserve at least one logical processor for routing on
++// multi-core machines. Round half up so a three-core server can run the
++// two admitted inferences concurrently. Never create more than four workers.
++func modelWorkerLimit(procs int) int { return max(1, min(4, (procs+1)/2)) }
++
++func Cores() int { return modelWorkerLimit(runtime.GOMAXPROCS(0)) }
+ 
+ // cores are the Cores() the model reads on, shared by every Find at once:
+ // a window read on the CPU holds one or more, so requests read side by
+@@ -192,8 +83,12 @@
+ 
+ // take holds a core of cores, waiting for one, and up to want-1 more of
+ // those free now: how many it holds, to give back.
+-func take(want int) int {
+-	cores <- struct{}{}
++func take(ctx context.Context, want int) int {
++	select {
++	case <-ctx.Done():
++		return 0
++	case cores <- struct{}{}:
++	}
+ 	n := 1
+ 	for n < want {
+ 		select {
+@@ -222,10 +117,20 @@
+ // more as are free, up to its share of them, so a lone short text is read
+ // on every core and several texts at once a core each.
+ func (m *Model) Find(text string) []Span {
++	spans, _ := m.FindContext(context.Background(), text)
++	return spans
++}
++
++// FindContext never decodes a partial set of windows. Wait for every worker
++// to return its permits even when a peer detects cancellation.
++func (m *Model) FindContext(ctx context.Context, text string) ([]Span, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	toks := m.tok.encode(text)
+ 	n := len(toks)
+ 	if n == 0 {
+-		return nil
++		return nil, ctx.Err()
+ 	}
+ 	var starts []int
+ 	for start := 0; ; start = start + window - overlap {
+@@ -245,11 +150,7 @@
+ 		}
+ 		return append(ids, 2)
+ 	}
+-	if m.ml != nil || m.npu != nil {
+-		for w := range starts {
+-			lgs[w] = m.logits(ids(w), 0)
+-		}
+-	} else {
++	{
+ 		at := min(Cores(), len(starts))
+ 		var next atomic.Int32
+ 		var wg sync.WaitGroup
+@@ -257,17 +158,23 @@
+ 		for range at {
+ 			wg.Go(func() {
+ 				defer c.catch()
+-				for w := int(next.Add(1)) - 1; w < len(starts); w = int(next.Add(1)) - 1 {
++				for w := int(next.Add(1)) - 1; w < len(starts) && ctx.Err() == nil; w = int(next.Add(1)) - 1 {
+ 					func() {
+-						procs := take(max(1, Cores()/at))
++						procs := take(ctx, max(1, Cores()/at))
++						if procs == 0 {
++							return
++						}
+ 						defer give(procs)
+-						lgs[w] = m.net.logits(ids(w), procs)
++						lgs[w] = m.net.logitsContext(ctx, ids(w), procs)
+ 					}()
+ 				}
+ 			})
+ 		}
+ 		wg.Wait()
+ 		c.rethrow()
++	}
++	if err := ctx.Err(); err != nil {
++		return nil, err
+ 	}
+ 	lab := make([]int, n)
+ 	prob := make([]float64, n)
+@@ -299,7 +206,10 @@
+ 			margin[j], lab[j], prob[j] = mg, best, 1/sum
+ 		}
+ 	}
+-	return decode(toks, lab, prob)
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	return decode(toks, lab, prob), nil
+ }
+ 
+ // carried is the first panic in the goroutines a read starts, panicked
+--- a/internal/pii/guard/kernel.go
++++ b/internal/pii/guard/kernel.go
+@@ -57,8 +57,9 @@
+ // scoresFast and mixFast, where the CPU has the instructions for them,
+ // do what scores and mix do.
+ var (
+-	scoresFast func(q *[32]float32, kt []float32, out []float32)
+-	mixFast    func(c *[32]float32, p, v []float32)
++	scoresFast  func(q *[32]float32, kt []float32, out []float32)
++	mixFast     func(c *[32]float32, p, v []float32)
++	extremaFast func(p *float32, n int) (lo, hi float32)
+ )
+ 
+ // scores sets out[u] to Σ q[i]·kt[i*len(out)+u]: q against each key, with
+@@ -97,6 +98,13 @@
+ // neither caller tells apart (s-mx and 0-lo/scale come out the same).
+ func maxOf(p []float32) float32 {
+ 	mx := float32(math.Inf(-1))
++	if extremaFast != nil && len(p) >= 32 {
++		n := len(p) &^ 7
++		_, hi := extremaFast(&p[0], n)
++		if hi == hi {
++			mx, p = hi, p[n:]
++		}
++	}
+ 	for _, s := range p {
+ 		if s > mx {
+ 			mx = s
+@@ -108,6 +116,13 @@
+ }
+ 
+ func rangeOf(x []float32) (lo, hi float32) {
++	if extremaFast != nil && len(x) >= 32 {
++		n := len(x) &^ 7
++		a, b := extremaFast(&x[0], n)
++		if a == a {
++			lo, hi, x = min(0, a), max(0, b), x[n:]
++		}
++	}
+ 	for _, v := range x {
+ 		if v < lo {
+ 			lo = v
+--- a/internal/pii/guard/kernel_amd64.go
++++ b/internal/pii/guard/kernel_amd64.go
+@@ -14,6 +14,12 @@
+ 
+ //go:noescape
+ func mix32(c, p, v *float32, n int)
++
++//go:noescape
++func mixAVX2(c, p, v *float32, n int)
++
++//go:noescape
++func extremaAVX2(p *float32, n int) (lo, hi float32)
+ 
+ //go:noescape
+ func dot4avx2(a, b *int8, k int, out *[4]int32)
+@@ -53,6 +59,8 @@
+ 
+ // pickKernels sets the fast kernels for this CPU.
+ func pickKernels() {
++	packedMatmul = nil
++	extremaFast = nil
+ 	dot4fast = func(a, b []int8, out *[4]int32) {
+ 		_ = b[4*len(a)-1]
+ 		dot4sse(&a[0], &b[0], len(a), out)
+@@ -73,6 +81,12 @@
+ 	if !useAVX2 {
+ 		return
+ 	}
++	packedMatmul = matmulAVX2
++	extremaFast = extremaAVX2
++	mixFast = func(c *[32]float32, p, v []float32) {
++		_ = v[32*len(p)-1]
++		mixAVX2(&c[0], &p[0], &v[0], len(p))
++	}
+ 	dot4fast = func(a, b []int8, out *[4]int32) {
+ 		_ = b[4*len(a)-1]
+ 		dot4avx2(&a[0], &b[0], len(a), out)
+@@ -89,3 +103,39 @@
+ 		geluAVX2(&row[0], &bias[0], &smooth[0], len(row), &avxK)
+ 	}
+ }
++
++//go:noescape
++func quant16AVX2(x *float32, q *int16, n int, scale float32, zp int32)
++
++//go:noescape
++func tileAVX2(x *int16, w *int8, k, n int, scale, out *float32)
++
++// Center activations in int16, so that all differences in [-255,255] fit.
++// With zero weight zero-points the integer product needs no correction.
++func matmulAVX2(m *qmat, x, dst []float32, q16 []int16, rows, t int) []float32 {
++	padded := paddedRows(rows)
++	k, n := m.k, m.n
++	if rows == 0 {
++		return nil
++	}
++	x = x[:rows*k]
++	xs, xz := quantParams(x)
++	q := q16[:padded*k]
++	quant16AVX2(&x[0], &q[0], len(x), xs, xz)
++	out := dst[:padded*n]
++	parallel(t, n/16, func(a, b int) {
++		var scales [16]float32
++		for c := a * 16; c < b*16; c += 16 {
++			for i := range scales {
++				scales[i] = xs * m.scale[c+i]
++			}
++			w := m.w[c*k : (c+16)*k]
++			for r := 0; r < rows; r += tileRows {
++				qr := q[r*k : (r+tileRows)*k]
++				dst := out[r*n+c : (r+tileRows-1)*n+c+16]
++				tileAVX2(&qr[0], &w[0], k, n, &scales[0], &dst[0])
++			}
++		}
++	})
++	return out[:rows*n]
++}
+--- a/internal/pii/guard/kernel_amd64.s
++++ b/internal/pii/guard/kernel_amd64.s
+@@ -288,6 +288,80 @@
+ 	VZEROUPPER
+ 	RET
+ 
++// func mixAVX2(c, p, v *float32, n int)
++// The same order of additions as mix32, eight columns per register.
++TEXT ·mixAVX2(SB), NOSPLIT, $0-32
++	MOVQ c+0(FP), DI
++	MOVQ p+8(FP), SI
++	MOVQ v+16(FP), DX
++	MOVQ n+24(FP), CX
++	VMOVUPS (DI), Y0
++	VMOVUPS 32(DI), Y1
++	VMOVUPS 64(DI), Y2
++	VMOVUPS 96(DI), Y3
++mixloop:
++	VBROADCASTSS (SI), Y4
++	VMULPS (DX), Y4, Y5
++	VMULPS 32(DX), Y4, Y6
++	VMULPS 64(DX), Y4, Y7
++	VMULPS 96(DX), Y4, Y8
++	VADDPS Y5, Y0, Y0
++	VADDPS Y6, Y1, Y1
++	VADDPS Y7, Y2, Y2
++	VADDPS Y8, Y3, Y3
++	ADDQ $4, SI
++	ADDQ $128, DX
++	DECQ CX
++	JNE mixloop
++	VMOVUPS Y0, (DI)
++	VMOVUPS Y1, 32(DI)
++	VMOVUPS Y2, 64(DI)
++	VMOVUPS Y3, 96(DI)
++	VZEROUPPER
++	RET
++
++// func extremaAVX2(p *float32, n int) (lo, hi float32)
++// n is a positive multiple of 8. Track unordered lanes separately
++// because VMINPS and VMAXPS can silently discard NaNs.
++TEXT ·extremaAVX2(SB), NOSPLIT, $0-24
++	MOVQ p+0(FP), SI
++	MOVQ n+8(FP), CX
++	VMOVUPS (SI), Y0
++	VMOVAPS Y0, Y1
++	VXORPS Y2, Y2, Y2
++extloop:
++	VMOVUPS (SI), Y3
++	VMINPS Y3, Y0, Y0
++	VMAXPS Y3, Y1, Y1
++	VCMPPS $3, Y3, Y3, Y4
++	VORPS Y4, Y2, Y2
++	ADDQ $32, SI
++	SUBQ $8, CX
++	JNE extloop
++	VTESTPS Y2, Y2
++	JNE unordered
++	VEXTRACTF128 $1, Y0, X3
++	VEXTRACTF128 $1, Y1, X4
++	VMINPS X3, X0, X0
++	VMAXPS X4, X1, X1
++	VSHUFPS $0x4e, X0, X0, X3
++	VSHUFPS $0x4e, X1, X1, X4
++	VMINPS X3, X0, X0
++	VMAXPS X4, X1, X1
++	VSHUFPS $0xb1, X0, X0, X3
++	VSHUFPS $0xb1, X1, X1, X4
++	VMINPS X3, X0, X0
++	VMAXPS X4, X1, X1
++	VMOVSS X0, lo+16(FP)
++	VMOVSS X1, hi+20(FP)
++	VZEROUPPER
++	RET
++unordered:
++	MOVL $0x7fc00000, lo+16(FP)
++	MOVL $0x7fc00000, hi+20(FP)
++	VZEROUPPER
++	RET
++
+ // func scoresAVX2(q, kt *float32, np int, out *float32)
+ // scoresT, 32 keys a block where it can, 16 where not.
+ TEXT ·scoresAVX2(SB), NOSPLIT, $0-32
+--- a/internal/pii/guard/onnx.go
++++ b/internal/pii/guard/onnx.go
+@@ -20,15 +20,11 @@
+ 	dims  []int64
+ 	dtype int
+ 	raw   []byte
+-	// mapped: raw is a slice of a read-only mapping of the file, which
+-	// stays; else of the file read onto the heap whole, or made here
+-	mapped bool
+ }
+ 
+ // extFile is an external data file, read once for all its tensors.
+ type extFile struct {
+-	b      []byte
+-	mapped bool
++	b []byte
+ }
+ 
+ const (
+@@ -42,7 +38,7 @@
+ // readONNX reads the initializers of the model at path, the ones kept in
+ // an external data file (beside it) too.
+ func readONNX(path string) (map[string]*tensor, error) {
+-	b, isMapped, err := readMapped(path)
++	b, err := readVerified(path)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -65,7 +61,7 @@
+ 		if num != 5 || wire != 2 { // GraphProto.initializer
+ 			return nil
+ 		}
+-		name, t, err := readTensor(data, isMapped, filepath.Dir(path), ext)
++		name, t, err := readTensor(data, filepath.Dir(path), ext)
+ 		if err != nil {
+ 			return fmt.Errorf("initializer %q: %w", name, err)
+ 		}
+@@ -75,7 +71,7 @@
+ 	return out, err
+ }
+ 
+-func readTensor(b []byte, isMapped bool, dir string, ext map[string]extFile) (string, *tensor, error) {
++func readTensor(b []byte, dir string, ext map[string]extFile) (string, *tensor, error) {
+ 	t := &tensor{}
+ 	var name, location string
+ 	var offset, length int64 = 0, -1
+@@ -149,7 +145,7 @@
+ 		}
+ 		e, ok := ext[location]
+ 		if !ok {
+-			e.b, e.mapped, err = readMapped(filepath.Join(dir, location))
++			e.b, err = readVerified(filepath.Join(dir, location))
+ 			if err != nil {
+ 				return name, nil, err
+ 			}
+@@ -162,9 +158,9 @@
+ 		if offset < 0 || offset+length > int64(len(data)) {
+ 			return name, nil, errors.New("external data out of range")
+ 		}
+-		t.raw, t.mapped = data[offset:offset+length], e.mapped
++		t.raw = data[offset : offset+length]
+ 	case t.raw != nil:
+-		t.mapped = isMapped
++		// Inline tensor.
+ 	case floats != nil:
+ 		t.raw = make([]byte, 4*len(floats))
+ 		for i, f := range floats {
+--- a/internal/pii/guard/prep.go
++++ b/internal/pii/guard/prep.go
+@@ -1,33 +1,23 @@
+ package guard
+ 
+-import (
+-	"bytes"
+-	"encoding/binary"
+-	"hash/crc32"
+-	"os"
+-	"path/filepath"
+-	"unsafe"
+-)
++// packedMatmul is available only on CPUs with a kernel for this layout.
++var packedMatmul func(*qmat, []float32, []float32, []int16, int, int) []float32
+ 
+-// The matmuls read each column of a weight matrix as one run of k bytes;
+-// the ONNX file keeps them by row. Laid out once, they are written beside
+-// the model (path + ".prep") and mapped read-only from then on, so the
+-// ~22 MB of them aren't held on the heap. The file is checked whole on
+-// every load: its CRC, and the CRC of the weights it was made from.
+-//
+-// The file: prepMagic, the matrices' count, the source's CRC, the body's
+-// CRC, each matrix's k and n (uint32s, little-endian), then from
+-// prepAlign on, each matrix's w and then its column sums (int32s), each
+-// at a multiple of prepAlign.
++const tileRows = 6
+ 
+-const (
+-	prepMagic = "magpie guard w1\n"
+-	prepAlign = 64
+-)
++func paddedRows(n int) int { return (n + tileRows - 1) / tileRows * tileRows }
+ 
+-var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+-
+-func alignUp(n int) int { return (n + prepAlign - 1) &^ (prepAlign - 1) }
++func (m *qmat) canPack() bool {
++	if packedMatmul == nil || m.k <= 0 || m.k%16 != 0 || m.n <= 0 || m.n%16 != 0 {
++		return false
++	}
++	for _, z := range m.zp {
++		if z != 0 {
++			return false
++		}
++	}
++	return true
++}
+ 
+ // mats are nt's weight matrices, in the order the file has them.
+ func (nt *net) mats() []*qmat {
+@@ -42,118 +32,38 @@
+ 	return ms
+ }
+ 
+-// prepLayout is the header for ms and where each matrix's w and sums
+-// start, and the file's length.
+-func prepLayout(ms []*qmat, srcCRC uint32) (head []byte, offs []int, size int) {
+-	head = append([]byte(prepMagic), make([]byte, 12)...)
+-	binary.LittleEndian.PutUint32(head[16:], uint32(len(ms)))
+-	binary.LittleEndian.PutUint32(head[20:], srcCRC)
++// Transpose the verified weights in memory. No persistent cache is read or written.
++func fillMats(ms []*qmat) {
+ 	for _, m := range ms {
+-		head = binary.LittleEndian.AppendUint32(head, uint32(m.k))
+-		head = binary.LittleEndian.AppendUint32(head, uint32(m.n))
+-	}
+-	at := alignUp(len(head))
+-	for _, m := range ms {
+-		offs = append(offs, at)
+-		at = alignUp(at + m.k*m.n)
+-		at = alignUp(at + 4*m.n)
+-	}
+-	return head, offs, at
+-}
+-
+-// fillMats sets each m's w and sum from its src, from the file at path
+-// when it was made from the same weights, else laying them out and
+-// writing it. With no file to map, they are on the heap.
+-func fillMats(path string, ms []*qmat) {
+-	h := crc32.New(castagnoli)
+-	for _, m := range ms {
++		m.w = make([]int8, m.k*m.n)
++		m.packed = m.canPack()
++		if !m.packed {
++			m.sum = make([]int32, m.n)
++		}
++		c := 0
+ 		for _, p := range m.src {
+-			h.Write(p)
+-		}
+-	}
+-	head, offs, size := prepLayout(ms, h.Sum32())
+-	var b []byte
+-	if mapsFiles {
+-		if f, ok, _ := readMapped(path); ok && prepOK(f, head, size) {
+-			b = f
+-		}
+-	}
+-	if b == nil {
+-		b = make([]byte, size)
+-		copy(b, head)
+-		for i, m := range ms {
+-			layOut(m, b[offs[i]:])
+-		}
+-		binary.LittleEndian.PutUint32(b[24:], crc32.Checksum(b[alignUp(len(head)):], castagnoli))
+-		if mapsFiles && writePrep(path, b) == nil {
+-			if f, ok, _ := readMapped(path); ok && bytes.Equal(f, b) {
+-				b = f
++			pn := len(p) / m.k
++			for pc := 0; pc < pn; pc, c = pc+1, c+1 {
++				if m.packed {
++					// [n/16][k/2][16][2] makes a pair of weights
++					// for each of 16 columns contiguous for VPMADDWD.
++					tile := m.w[(c/16)*16*m.k+(c%16)*2:]
++					for r := 0; r < m.k; r += 2 {
++						tile[16*r] = int8(p[r*pn+pc])
++						tile[16*r+1] = int8(p[(r+1)*pn+pc])
++					}
++					continue
++				}
++				col := m.w[c*m.k : (c+1)*m.k]
++				var s int32
++				for r := range col {
++					v := p[r*pn+pc]
++					col[r] = int8(v)
++					s += int32(int8(v))
++				}
++				m.sum[c] = s
+ 			}
+-		}
+-	}
+-	for i, m := range ms {
+-		at := offs[i]
+-		m.w = unsafe.Slice((*int8)(unsafe.Pointer(&b[at])), m.k*m.n)
+-		at = alignUp(at + m.k*m.n)
+-		m.sum = make([]int32, m.n)
+-		for c := range m.sum {
+-			m.sum[c] = int32(binary.LittleEndian.Uint32(b[at+4*c:]))
+ 		}
+ 		m.src = nil
+ 	}
+ }
+-
+-// prepOK says f is the file head describes, whole.
+-func prepOK(f, head []byte, size int) bool {
+-	if len(f) != size || !bytes.Equal(f[:24], head[:24]) || !bytes.Equal(f[28:len(head)], head[28:]) {
+-		return false
+-	}
+-	return binary.LittleEndian.Uint32(f[24:]) == crc32.Checksum(f[alignUp(len(head)):], castagnoli)
+-}
+-
+-// layOut writes m's columns, each a run of k bytes, into b, and after
+-// them the columns' sums. src's parts are [k, n_i] by row, side by side.
+-func layOut(m *qmat, b []byte) {
+-	sums := make([]int32, m.n)
+-	c := 0
+-	for _, p := range m.src {
+-		pn := len(p) / m.k
+-		for pc := 0; pc < pn; pc, c = pc+1, c+1 {
+-			col := b[c*m.k : (c+1)*m.k]
+-			var s int32
+-			for r := range col {
+-				v := p[r*pn+pc]
+-				col[r] = v
+-				s += int32(int8(v))
+-			}
+-			sums[c] = s
+-		}
+-	}
+-	at := alignUp(m.k * m.n)
+-	for c, s := range sums {
+-		binary.LittleEndian.PutUint32(b[at+4*c:], uint32(s))
+-	}
+-}
+-
+-// writePrep writes b to path by a rename, so a mapping of the file
+-// before is never written under.
+-func writePrep(path string, b []byte) error {
+-	f, err := os.CreateTemp(filepath.Dir(path), ".prep-*")
+-	if err != nil {
+-		return err
+-	}
+-	_, err = f.Write(b)
+-	if err == nil {
+-		err = f.Sync()
+-	}
+-	if cerr := f.Close(); err == nil {
+-		err = cerr
+-	}
+-	if err == nil {
+-		err = os.Rename(f.Name(), path)
+-	}
+-	if err != nil {
+-		os.Remove(f.Name())
+-	}
+-	return err
+-}
+--- a/internal/pii/guard/tokenizer.go
++++ b/internal/pii/guard/tokenizer.go
+@@ -8,7 +8,6 @@
+ 	"fmt"
+ 	"hash/maphash"
+ 	"math/bits"
+-	"os"
+ 	"strconv"
+ 	"strings"
+ 	"unicode"
+@@ -56,7 +55,7 @@
+ }
+ 
+ func loadTokenizer(path string, size int) (*tokenizer, error) {
+-	b, err := os.ReadFile(path)
++	b, err := readVerified(path)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- a/internal/redact/json.go
++++ b/internal/redact/json.go
+@@ -1226,7 +1226,7 @@
+ 		}
+ 		r, size := utf8.DecodeRuneInString(s[i:])
+ 		if r == utf8.RuneError && size == 1 {
+-			n += 5 // \ufffd for 1 byte
++			n += len(invalidByteJSON) - 1
+ 		} else if r == '\u2028' || r == '\u2029' {
+ 			n += 6 - size
+ 		}
+@@ -1526,6 +1526,14 @@
+ 		return j, true
+ 	}
+ }
++
++// Go encoders may use either the escaped or the literal replacement rune.
++// Derive the representation from the active encoder once. The gateway
++// separately rejects invalid UTF-8 before invoking the scanner.
++var invalidByteJSON = func() string {
++	encoded, _ := json.Marshal("\xff")
++	return string(encoded[1 : len(encoded)-1])
++}()
+ 
+ // writeJSONEscaped writes s as it goes between the quotes of a JSON string,
+ // matching json.Encoder with SetEscapeHTML(false).
+@@ -1565,7 +1573,7 @@
+ 		r, size := utf8.DecodeRuneInString(s[i:])
+ 		if r == utf8.RuneError && size == 1 {
+ 			b.WriteString(s[start:i])
+-			b.WriteString(`\ufffd`)
++			b.WriteString(invalidByteJSON)
+ 			i++
+ 			start = i
+ 			continue
+--- a/internal/redact/redact.go
++++ b/internal/redact/redact.go
+@@ -886,7 +886,13 @@
+ // value sent as written (Warn) is named by it in the record of what was
+ // found, and a preview names each value by it.
+ func tag(kind, v string) string {
+-	h := hmac.New(sha256.New, key())
++	return ScopedTag(key(), kind, v)
++}
++
++// ScopedTag is Magpie's tag function with the caller's scope key. It does
++// not register plaintext in the process-wide placeholder map.
++func ScopedTag(scope []byte, kind, v string) string {
++	h := hmac.New(sha256.New, scope)
+ 	h.Write([]byte(kind + "\x00" + v))
+ 	return "{{" + kind + "_" + strings.ToLower(b32.EncodeToString(h.Sum(nil))[:8]) + "}}"
+ }
