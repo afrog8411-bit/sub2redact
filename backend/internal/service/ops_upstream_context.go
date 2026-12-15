@@ -331,6 +331,10 @@ func markOpsStreamError(c *gin.Context, streamErr OpsStreamError) {
 		streamErr.SkipMonitoring = currentOpsFailureSkipMonitoring(c)
 	}
 	snapshotOpsStreamErrorContext(c, &streamErr)
+	if IsPrivacyProtected(c) {
+		streamErr.Message, streamErr.UpstreamMessage, streamErr.UpstreamDetail = "", "", ""
+		streamErr.UpstreamErrors = nil
+	}
 	if GetOpenAIClientTransport(c) == OpenAIClientTransportWS {
 		if value, ok := c.Get(OpsStreamTurnKey); ok {
 			streamErr.Turn, _ = value.(int)
@@ -466,6 +470,9 @@ func setOpsUpstreamError(c *gin.Context, upstreamStatusCode int, upstreamMessage
 	if upstreamStatusCode > 0 {
 		c.Set(OpsUpstreamStatusCodeKey, upstreamStatusCode)
 	}
+	if IsPrivacyProtected(c) {
+		return
+	}
 	if msg := strings.TrimSpace(upstreamMessage); msg != "" {
 		c.Set(OpsUpstreamErrorMessageKey, msg)
 	}
@@ -574,11 +581,17 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 		}
 	}
 
+	// Keep the original only for in-memory classification. Capture the
+	// outcome, never free-form upstream fields or variable request headers.
+	checkSkipMonitoringForUpstreamEvent(c, &ev)
+	if IsPrivacyProtected(c) {
+		ev.Message, ev.Detail, ev.UpstreamRequestID, ev.UpstreamResponseBody, ev.UpstreamURL = "", "", "", "", ""
+		ev.ReportedHeaders = nil
+		ev.AccountName, ev.ProxyName = "", ""
+	}
 	evCopy := ev
 	existing = append(existing, &evCopy)
 	c.Set(OpsUpstreamErrorsKey, existing)
-
-	checkSkipMonitoringForUpstreamEvent(c, &evCopy)
 }
 
 // opsUpstreamProxyAttribution derives both attribution fields from one

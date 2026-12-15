@@ -153,7 +153,13 @@ func TestPrivacyReplyErrorsAndRoles(t *testing.T) {
 		_, err := w.WriteString(body)
 		require.NoError(t, err)
 		require.NoError(t, w.Finish())
-		require.Equal(t, body, r.Body.String())
+		if tc.event == "error" || tc.event == "response.failed" || strings.Contains(tc.shape, `"status":"failed"`) || strings.Contains(tc.shape, `"code":500`) {
+			require.Contains(t, r.Body.String(), "upstream_error")
+			require.NotContains(t, r.Body.String(), replyTag)
+			require.NotContains(t, r.Body.String(), replyValue)
+		} else {
+			require.Equal(t, body, r.Body.String())
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 type nativeFields map[string]string
 
 var nativeShapes = map[string]nativeFields{
+	"input_tokens":      inputTokensFields,
 	"namespace":         {"type": "=namespace", "name": "id", "description": "text", "tools": "[]function"},
 	"contextManagement": {"edits": "[]clearThinking"},
 	"clearThinking":     {"type": "=clear_thinking_20251015", "keep": "=all"},
@@ -22,7 +23,7 @@ var nativeShapes = map[string]nativeFields{
 		"model": "id", "messages": "[]chatMessage", "tools": "[]chatTool", "tool_choice": "chatChoice", "parallel_tool_calls": "bool",
 		"stream": "bool", "stream_options": "streamOptions", "store": "false", "temperature": "number", "top_p": "number", "n": "number",
 		"max_tokens": "number", "max_completion_tokens": "number", "frequency_penalty": "number", "presence_penalty": "number", "seed": "number",
-		"stop": "stop", "reasoning_effort": "=none minimal low medium high xhigh", "response_format": "format", "service_tier": "=auto default priority flex",
+		"stop": "stop", "reasoning_effort": "=none minimal low medium high xhigh", "response_format": "chatFormat", "service_tier": "=auto default priority flex",
 		"user": "dropString", "prompt_cache_key": "dropString",
 	},
 	"chatMessage":    {"role": "=user assistant developer system", "name": "id", "content": "chatText"},
@@ -41,8 +42,11 @@ var nativeShapes = map[string]nativeFields{
 	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"count_tokens":         {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"reasoning":            {"effort": "=none minimal low medium high xhigh", "summary": "=auto concise detailed"},
-	"settings":             {"verbosity": "=low medium high", "format": "format"},
+	"settings":             {"verbosity": "=low medium high", "format": "responseFormat"},
 	"format":               {"type": "=text json_object"},
+	"chatFormat":           {"type": "=json_schema", "json_schema": "chatDefinition"},
+	"chatDefinition":       {"name": "schemaName", "description": "text", "strict": "bool", "schema": "schemaRoot"},
+	"responseFormat":       {"type": "=json_schema", "name": "schemaName", "description": "text", "strict": "bool", "schema": "schemaRoot"},
 	"thinking":             {"type": "=enabled disabled adaptive", "budget_tokens": "number", "display": "=omitted summarized"},
 	"cache":                {"type": "=ephemeral", "ttl": "=5m 1h"},
 	"function":             {"type": "=function", "name": "id", "description": "text", "parameters": "data", "strict": "bool"},
@@ -60,13 +64,15 @@ var nativeShapes = map[string]nativeFields{
 }
 
 var nativeRequired = map[string][]string{
-	"namespace": {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
+	"input_tokens": {"model", "input"},
+	"namespace":    {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
 	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
 	"chatTool": {"type", "function"}, "chatFunction": {"name"}, "chatCall": {"id", "type", "function"}, "chatInvocation": {"name", "arguments"},
 	"chatChoice": {"type", "function"}, "chatName": {"name"},
 	"responses": {"model", "input"}, "messages": {"model", "messages", "max_tokens"}, "count_tokens": {"model", "messages"},
 	"function": {"type", "name"}, "tool": {"name", "input_schema"}, "functionChoice": {"type", "name"},
 	"toolChoice": {"type"}, "format": {"type"}, "thinking": {"type"}, "cache": {"type"},
+	"chatFormat": {"type", "json_schema"}, "chatDefinition": {"name", "schema"}, "responseFormat": {"type", "name", "schema"},
 	"responseMessage": {"role", "content"}, "message": {"role", "content"},
 	"function_call": {"call_id", "name", "arguments"}, "function_call_output": {"call_id", "output"},
 	"tool_use": {"id", "name", "input"}, "tool_result": {"tool_use_id", "content"},
@@ -79,6 +85,7 @@ type nativeRequest struct {
 	fixed     []string
 	arguments bool
 	replay    []string
+	schema    *schemaLimits
 }
 
 type nativeArgs map[string]any
@@ -87,9 +94,12 @@ type nativeArgs map[string]any
 type preservedMarker string
 type protocolLiteral string
 
-// ProtocolFamily keeps token counts in the Messages policy, statistics and
+// ProtocolFamily keeps counts in the matching generation policy, statistics and
 // marker scope. The input schema remains specific to each endpoint.
 func ProtocolFamily(protocol string) string {
+	if protocol == "input_tokens" {
+		return "responses"
+	}
 	if protocol == "count_tokens" {
 		return "messages"
 	}
@@ -98,7 +108,7 @@ func ProtocolFamily(protocol string) string {
 
 func (p *scanner) native(protocol string, body []byte) error {
 	switch protocol {
-	case "chat", "responses", "messages", "count_tokens":
+	case "chat", "responses", "messages", "count_tokens", "input_tokens":
 	default:
 		return ErrUnsupported
 	}
@@ -157,6 +167,9 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	}
 	if item, ok := strings.CutPrefix(kind, "[]"); ok {
 		return n.array(item, v, depth)
+	}
+	if strings.HasPrefix(kind, "schema") {
+		return n.readSchema(kind, v, depth)
 	}
 	switch kind {
 	case "id":
@@ -251,6 +264,11 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	}
 	typ := m["type"].Str
 	switch kind {
+	case "chatFormat", "responseFormat":
+		n.x.jsonOutput = typ == "json_schema" || typ == "json_object"
+		if typ != "json_schema" {
+			kind = "format"
+		}
 	case "responseTool":
 		if typ == "namespace" {
 			kind = "namespace"
@@ -394,7 +412,7 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 	if err != nil || !flush() {
 		return nil, err
 	}
-	if len(out) == 0 && item != "value" && item != "tool" && item != "function" && item != "responseTool" && item != "chatTool" && item != "=reasoning.encrypted_content" {
+	if len(out) == 0 && item != "schemaRequired" && item != "value" && item != "tool" && item != "function" && item != "responseTool" && item != "chatTool" && item != "=reasoning.encrypted_content" {
 		return nil, ErrUnsupported
 	}
 	return out, nil
@@ -406,6 +424,8 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
 		return r.mask(x, false)
+	case schemaProperties:
+		return x.mask(r)
 	case nativeArgs:
 		obj, err := maskNative(map[string]any(x), r)
 		if err != nil {

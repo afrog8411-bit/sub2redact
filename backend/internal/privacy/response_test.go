@@ -142,6 +142,18 @@ func TestPrivacyNativeReplyJSON(t *testing.T) {
 		_, err := w.WriteString(strings.ReplaceAll(template, "VISIBLE", replyTag))
 		require.NoError(t, err)
 		require.NoError(t, w.Finish())
+		// Failed provider envelopes can contain arbitrary text. Require a
+		// fixed safe shape, with neither original values nor opaque markers.
+		if strings.Contains(tc.body, `"status":"failed"`) || strings.Contains(tc.body, `"type":"error"`) {
+			want := `{"status":"failed","error":{"type":"upstream_error","message":"Upstream request failed"}}`
+			if tc.p == "messages" {
+				want = `{"type":"error","error":{"type":"upstream_error","message":"Upstream request failed"}}`
+			}
+			require.JSONEq(t, want, r.Body.String())
+			require.NotContains(t, r.Body.String(), replyTag)
+			require.NotContains(t, r.Body.String(), replyValue)
+			continue
+		}
 		require.Equal(t, strings.ReplaceAll(template, "VISIBLE", strings.Trim(strconv.Quote(replyValue), `"`)), r.Body.String())
 	}
 }

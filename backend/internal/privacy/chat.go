@@ -28,9 +28,10 @@ const markerStart = "[[SR:"
 
 // Exchange belongs to one synchronous request. Never put it in a shared pool.
 type Exchange struct {
-	Body     []byte
-	Protocol string
-	values   map[string]string
+	Body       []byte
+	Protocol   string
+	jsonOutput bool
+	values     map[string]string
 }
 
 func (x *Exchange) Active() bool { return x != nil && len(x.values) > 0 }

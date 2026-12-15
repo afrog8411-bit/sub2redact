@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -38,6 +40,15 @@ func UpstreamRequestIDFromHeaders(account *Account, h http.Header) string {
 		return ""
 	}
 	return strings.TrimSpace(h.Get(name))
+}
+
+// The configurable response header is an optional diagnostic. It is
+// independent of the primary request identifier used for billing idempotency.
+func optionalUsageTrace(ctx context.Context, cfg *config.Config, account *Account, h http.Header, ws bool) *string {
+	if PrivacyProtectedContext(ctx) || cfg != nil && cfg.Gateway.ChatPrivacyPilot {
+		return nil
+	}
+	return usageUpstreamRequestIDPtr(account, h, ws)
 }
 
 // usageUpstreamRequestIDPtr 生成落库到 usage_logs.upstream_request_id 的值。

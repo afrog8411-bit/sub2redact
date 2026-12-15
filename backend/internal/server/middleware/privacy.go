@@ -3,14 +3,16 @@ package middleware
 import (
 	"context"
 	"errors"
-	"github.com/Wei-Shaw/sub2api/internal/privstats"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/privacy"
+	"github.com/Wei-Shaw/sub2api/internal/privstats"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,6 +32,14 @@ func privacyProtocol(c *gin.Context) string {
 		return "chat"
 	case "/v1/responses", "/responses", "/backend-api/codex/responses":
 		return "responses"
+	case "/v1/responses/*subpath", "/responses/*subpath", "/backend-api/codex/responses/*subpath":
+		// Only the exact counting path is approved on these wildcard routes.
+		// Do not let decoded aliases or normalized suffixes select generation.
+		u := c.Request.URL
+		path := strings.TrimSuffix(c.FullPath(), "/*subpath") + "/input_tokens"
+		if c.Param("subpath") == "/input_tokens" && u.Path == path && u.RawPath == "" && !u.ForceQuery {
+			return "input_tokens"
+		}
 	case "/v1/messages":
 		return "messages"
 	case "/v1/messages/count_tokens", "/messages/count_tokens":
@@ -42,6 +52,7 @@ func privacyProtocol(c *gin.Context) string {
 func PrivacyResponse() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set("sub2redact.protected", true)
+		c.Request = c.Request.WithContext(service.WithPrivacyProtection(c.Request.Context()))
 		if privacyProtocol(c) == "" {
 			if c.Request.Method == http.MethodGet {
 				switch c.FullPath() {
@@ -54,6 +65,9 @@ func PrivacyResponse() gin.HandlerFunc {
 		}
 		dst := c.Writer
 		state := &chatState{writer: privacy.NewWriter(dst)}
+		state.writer.GuardUpstreamFailure(func() bool {
+			return c.GetInt(service.OpsUpstreamStatusCodeKey) >= 400
+		})
 		c.Set(privacyStateKey, state)
 		c.Writer = state.writer
 		defer func() {
@@ -175,7 +189,7 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 		}
 		state.exchange = x
 		// Counting returns usage only. Never restore an echoed marker as text.
-		if protocol == "count_tokens" {
+		if protocol == "count_tokens" || protocol == "input_tokens" {
 			state.writer.Bind(&privacy.Exchange{Protocol: protocol})
 		} else {
 			state.writer.Bind(x)

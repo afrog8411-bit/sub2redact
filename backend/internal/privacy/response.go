@@ -18,10 +18,14 @@ import (
 // content back into the handler's input slices or any shared capture buffer.
 type Writer struct {
 	gin.ResponseWriter
+	upstreamFailure func() bool
+	failureSent     bool
 	x               *Exchange
 	buf             []byte
 	tails           map[int64]string
 	jsonDone        bool
+	jsonStreams     map[int64]innerJSON
+	escapedValues   map[string]string
 	depth           int
 	quoted, escaped bool
 	stream          bool
@@ -44,6 +48,10 @@ var (
 
 func NewWriter(dst gin.ResponseWriter) *Writer { return &Writer{ResponseWriter: dst} }
 func (w *Writer) Bind(x *Exchange)             { w.x = x }
+
+// GuardUpstreamFailure distinguishes failed provider attempts from local
+// account and entitlement errors that have already been classified.
+func (w *Writer) GuardUpstreamFailure(f func() bool) { w.upstreamFailure = f }
 
 // Check before even an explicit Flush can commit a compressed response.
 // A bound request is protected even when the scanner found no matches.
@@ -75,6 +83,17 @@ func (w *Writer) WriteString(s string) (int, error) { return w.Write([]byte(s)) 
 func (w *Writer) Write(p []byte) (int, error) {
 	if err := w.checkEncoding(); err != nil {
 		return 0, err
+	}
+	if w.x != nil && w.Status() >= 400 && w.upstreamFailure != nil && w.upstreamFailure() {
+		if !w.failureSent {
+			w.failureSent = true
+			w.Header().Del("Content-Length")
+			w.Header().Set("Content-Type", "application/json")
+			if err := w.send(w.safeFailure(false)); err != nil {
+				return 0, err
+			}
+		}
+		return len(p), nil
 	}
 	if w.x == nil || w.Status() < 200 || w.Status() >= 300 {
 		return w.ResponseWriter.Write(p)
@@ -221,6 +240,9 @@ func (w *Writer) Finish() error {
 	w.offsets = nil
 	w.buf = nil
 	w.tails = nil
+	w.upstreamFailure = nil
+	w.escapedValues = nil
+	w.jsonStreams = nil
 	w.x = nil
 	return w.err
 }
@@ -381,8 +403,16 @@ func (w *Writer) drain(line []byte, sse bool) error {
 	if !json.Valid(payload) {
 		return errReplyInvalid
 	}
-	if w.x.Active() {
-		root := gjson.ParseBytes(payload)
+	root := gjson.ParseBytes(payload)
+	if failureEnvelope(root, event) {
+		if sse {
+			w.flushTails()
+			if w.err != nil {
+				return w.err
+			}
+		}
+		line = w.safeFailure(sse)
+	} else if w.x.Active() {
 		if restorableObject(root) && (event == "" || event == "message" || event == root.Get("type").Str) {
 			var out bytes.Buffer
 			pos := 0
@@ -394,7 +424,7 @@ func (w *Writer) drain(line []byte, sse bool) error {
 				if fragment {
 					s = w.partial(index, s, final)
 				}
-				if s == text.Str && w.tails[index] == "" && !strings.Contains(s, markerStart) {
+				if !w.x.jsonOutput && s == text.Str && w.tails[index] == "" && !strings.Contains(s, markerStart) {
 					return true
 				}
 				start := text.Index
@@ -403,11 +433,19 @@ func (w *Writer) drain(line []byte, sse bool) error {
 					w.err = errReplyInvalid
 					return false
 				}
-				if !w.fitsReply(s, maxReply-out.Len()-(start-pos)-2) {
-					w.err = errReplyLimit
-					return false
+				budget := maxReply - out.Len() - (start - pos) - 2
+				if w.x.jsonOutput {
+					s, w.err = w.restoreJSONText(s, index, fragment, final, budget)
+					if w.err != nil {
+						return false
+					}
+				} else {
+					if !w.fitsReply(s, budget) {
+						w.err = errReplyLimit
+						return false
+					}
+					s = w.x.Restore(s)
 				}
-				s = w.x.Restore(s)
 				if s == text.Str && w.tails[index] == "" {
 					return true
 				}
@@ -613,6 +651,7 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 	}
 }
 func (w *Writer) endPart(index int64) {
+	delete(w.jsonStreams, index)
 	if tail := w.tails[index]; tail != "" && w.err == nil {
 		w.flushTail(index, tail)
 	}
