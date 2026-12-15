@@ -332,9 +332,13 @@ func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 		url  string
 		body []byte
 	}
+	// A failed refresh preserves an existing catalog. Give each independent
+	// scenario its own key even when several calls share the same clock tick.
+	var scenario int
 	forward := func(t *testing.T, ingress routingMatrixIngress, model string, catalog map[string][]string) observation {
 		t.Helper()
-		base := fmt.Sprintf("http://cc-%s-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano())
+		scenario++
+		base := fmt.Sprintf("http://cc-%d-%d.example", time.Now().UnixNano(), scenario)
 		account := commandCodeTestAccount(12)
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolChatCompletions: base + "/provider/v1",

@@ -39,6 +39,11 @@ func MarkOpsCyberPolicy(c *gin.Context, mark CyberPolicyMark) {
 		return
 	}
 	mark.Code = "cyber_policy"
+	if IsPrivacyProtected(c) {
+		// The policy decision and token counts are needed for accounting.
+		mark.Message = ""
+		mark.Body = ""
+	}
 	mark.Message = strings.TrimSpace(mark.Message)
 	mark.Body = strings.TrimSpace(mark.Body)
 	c.Set(opsCyberPolicyKey, &mark)

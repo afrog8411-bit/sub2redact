@@ -245,11 +245,14 @@ func (s *GatewayService) debugModelRoutingEnabled() bool {
 	return s.debugModelRouting.Load()
 }
 
+// Gateway snapshots and Claude mimic diagnostics include request content.
+// In privacy mode even explicit debug environment variables must not enable them.
+func (s *GatewayService) gatewayContentDebugAllowed() bool {
+	return s != nil && (s.cfg == nil || !s.cfg.Gateway.ChatPrivacyPilot)
+}
+
 func (s *GatewayService) debugClaudeMimicEnabled() bool {
-	if s == nil {
-		return false
-	}
-	return s.debugClaudeMimic.Load()
+	return s.gatewayContentDebugAllowed() && s.debugClaudeMimic.Load()
 }
 
 func parseDebugEnvBool(raw string) bool {
@@ -816,6 +819,7 @@ type UpstreamFailoverError struct {
 	// account over a fresh connection; the reset is not an account failure and
 	// must not trigger sticky-session escape or a schedule-result failure.
 	ConnectionResetBeforeOutput bool
+	protectedRule               *protectedOpenAIFailoverRules
 }
 
 func (e *UpstreamFailoverError) Error() string {
@@ -1000,9 +1004,11 @@ func NewGatewayService(
 		"service.gateway",
 	)
 	svc.debugModelRouting.Store(parseDebugEnvBool(os.Getenv("SUB2API_DEBUG_MODEL_ROUTING")))
-	svc.debugClaudeMimic.Store(parseDebugEnvBool(os.Getenv("SUB2API_DEBUG_CLAUDE_MIMIC")))
-	if path := strings.TrimSpace(os.Getenv(debugGatewayBodyEnv)); path != "" {
-		svc.initDebugGatewayBodyFile(path)
+	if svc.gatewayContentDebugAllowed() {
+		svc.debugClaudeMimic.Store(parseDebugEnvBool(os.Getenv("SUB2API_DEBUG_CLAUDE_MIMIC")))
+		if path := strings.TrimSpace(os.Getenv(debugGatewayBodyEnv)); path != "" {
+			svc.initDebugGatewayBodyFile(path)
+		}
 	}
 	return svc
 }
@@ -1858,6 +1864,9 @@ const debugGatewayBodyDefaultFilename = "gateway_debug.log"
 //   - 已有目录路径        → 该目录下 gateway_debug.log
 //   - 其他               → 视为完整文件路径
 func (s *GatewayService) initDebugGatewayBodyFile(path string) {
+	if !s.gatewayContentDebugAllowed() {
+		return
+	}
 	if parseDebugEnvBool(path) {
 		path = debugGatewayBodyDefaultFilename
 	}
@@ -1894,6 +1903,9 @@ func (s *GatewayService) initDebugGatewayBodyFile(path string) {
 //
 // tag: "CLIENT_ORIGINAL" 或 "UPSTREAM_FORWARD"
 func (s *GatewayService) debugLogGatewaySnapshot(tag string, headers http.Header, body []byte, extra map[string]string) {
+	if !s.gatewayContentDebugAllowed() {
+		return
+	}
 	f := s.debugGatewayBodyFile.Load()
 	if f == nil {
 		return

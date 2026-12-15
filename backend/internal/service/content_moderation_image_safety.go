@@ -113,7 +113,7 @@ func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, i
 	}
 	runtimeSnapshot, err := s.loadRuntimeSnapshot(ctx)
 	if err != nil {
-		slog.Warn("content_moderation.image_safety_runtime_snapshot_load_failed", "error", err)
+		slog.Warn("content_moderation.image_safety_runtime_snapshot_load_failed", "error", moderationDiagnostic(ctx, err))
 		return
 	}
 	if !runtimeSnapshot.riskControlEnabled {
@@ -139,7 +139,6 @@ func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, i
 		UserID:          userID,
 		UserEmail:       in.UserEmail,
 		APIKeyID:        apiKeyID,
-		APIKeyName:      in.APIKeyName,
 		GroupID:         cloneInt64Ptr(in.GroupID),
 		GroupName:       in.GroupName,
 		Endpoint:        in.Endpoint,
@@ -150,12 +149,15 @@ func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, i
 		Flagged:         true,
 		HighestCategory: ContentModerationActionImageSafety,
 		HighestScore:    1.0,
-		InputExcerpt:    trimRunes(redactContentModerationSecrets(strings.TrimSpace(in.Prompt)), maxModerationExcerptRunes),
-		Error:           trimRunes(redactContentModerationSecrets(formatImageSafetyUpstreamDetail(in)), maxModerationExcerptRunes*4),
 		CreatedAt:       time.Now(),
 	}
+	if !PrivacyProtectedContext(ctx) {
+		log.APIKeyName = in.APIKeyName
+		log.InputExcerpt = trimRunes(redactContentModerationSecrets(strings.TrimSpace(in.Prompt)), maxModerationExcerptRunes)
+		log.Error = trimRunes(redactContentModerationSecrets(formatImageSafetyUpstreamDetail(in)), maxModerationExcerptRunes*4)
+	}
 	if err := s.repo.CreateLog(ctx, log); err != nil {
-		slog.Warn("content_moderation.image_safety_create_log_failed", "user_id", in.UserID, "endpoint", in.Endpoint, "error", err)
+		slog.Warn("content_moderation.image_safety_create_log_failed", "user_id", in.UserID, "endpoint", in.Endpoint, "error", moderationDiagnostic(ctx, err))
 	}
 }
 

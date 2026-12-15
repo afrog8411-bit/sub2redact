@@ -179,8 +179,7 @@ func (s *GatewayService) ForwardAsResponses(
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-		upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
-		upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
+		upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
 
 		// Apply account policies even for statuses outside the default failover list.
 		shouldDisable := false
@@ -225,10 +224,11 @@ func (s *GatewayService) ForwardAsResponses(
 			c, account.Platform, resp.StatusCode, respBody,
 			http.StatusBadGateway, "server_error", "Upstream request failed",
 		); matched {
-			writeResponsesError(c, status, errType, errMsg)
+			writeResponsesError(c, status, errType, gatewayClientErrorMessage(c, errMsg))
 			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
 		}
 
+		upstreamMsg = gatewayClientErrorMessage(c, upstreamMsg)
 		statusCode, message := mapCompatClientError(resp.StatusCode, upstreamMsg)
 		writeResponsesError(c, statusCode, "server_error", message)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
@@ -499,7 +499,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 	// Accumulate the final Anthropic response from streaming events
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
-	streamStatus := &anthropicCompatStream{body: resp.Body}
+	streamStatus := &anthropicCompatStream{body: resp.Body, protected: IsPrivacyProtected(c)}
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -520,11 +520,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			logger.L().Warn("forward_as_responses buffered: failed to parse event",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-				zap.String("event_type", eventType),
-			)
+			logAnthropicCompatError(streamStatus.protected, "forward_as_responses buffered: failed to parse event", err, requestID, eventType)
 			continue
 		}
 
@@ -573,14 +569,11 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 
 	if err := scanner.Err(); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			logger.L().Warn("forward_as_responses buffered: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
+			logAnthropicCompatError(streamStatus.protected, "forward_as_responses buffered: read error", err, requestID)
 		}
 	}
 
-	streamStatus.readErr = scanner.Err()
+	streamStatus.readErr = gatewayReportedError(streamStatus.protected, scanner.Err())
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		writeResponsesError(c, http.StatusBadGateway, "server_error", failure.message)
@@ -622,7 +615,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		respBytes = reverseToolNamesIfPresent(c, respBytes)
 		respBytes, _, err = apicompat.RestoreResponsesClientToolPayload(respBytes, clientToolMapping)
 		if err != nil {
-			return nil, fmt.Errorf("restore responses client tools: %w", err)
+			return nil, fmt.Errorf("restore responses client tools: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 		}
 		c.Data(http.StatusOK, "application/json; charset=utf-8", respBytes)
 	} else {
@@ -729,19 +722,13 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		for _, evt := range events {
 			payload, err := json.Marshal(evt)
 			if err != nil {
-				logger.L().Warn("forward_as_responses stream: failed to marshal event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-				)
+				logAnthropicCompatError(stream.protected, "forward_as_responses stream: failed to marshal event", err, requestID)
 				continue
 			}
 			payload = reverseToolNamesIfPresent(c, payload)
 			payloads, _, err := clientToolRestorer.RestoreEvent(payload)
 			if err != nil {
-				logger.L().Warn("forward_as_responses stream: failed to restore client tools",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-				)
+				logAnthropicCompatError(stream.protected, "forward_as_responses stream: failed to restore client tools", err, requestID)
 				continue
 			}
 			for _, restored := range payloads {
@@ -811,11 +798,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		for _, payload := range restored[:n] {
 			var event apicompat.AnthropicStreamEvent
 			if err := json.Unmarshal(payload, &event); err != nil {
-				logger.L().Warn("forward_as_responses stream: failed to parse event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-					zap.String("event_type", eventType),
-				)
+				logAnthropicCompatError(stream.protected, "forward_as_responses stream: failed to parse event", err, requestID, eventType)
 				continue
 			}
 

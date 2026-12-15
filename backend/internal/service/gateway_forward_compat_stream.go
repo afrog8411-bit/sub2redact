@@ -34,6 +34,7 @@ type anthropicCompatStream struct {
 	maxLineSize int
 	logPrefix   string
 	requestID   string
+	protected   bool
 	// clientGone 是请求 ctx 的 Done，客户端断开后为 nil。
 	clientGone <-chan struct{}
 
@@ -72,6 +73,10 @@ func newAnthropicCompatStream(cfg *config.Config, c *gin.Context, resp *http.Res
 		maxLineSize: maxLineSize,
 		logPrefix:   logPrefix,
 		requestID:   requestID,
+		protected:   IsPrivacyProtected(c),
+	}
+	if stream.protected {
+		stream.requestID = ""
 	}
 	if c.Request != nil {
 		stream.clientGone = c.Request.Context().Done()
@@ -121,7 +126,7 @@ func (st *anthropicCompatStream) nextLine() (string, bool) {
 			default:
 			}
 		}
-		st.readErr = err
+		st.readErr = gatewayReportedError(st.protected, err)
 		switch {
 		case errors.Is(err, errAnthropicNativeStreamIdle):
 			_ = st.body.Close()
@@ -133,10 +138,7 @@ func (st *anthropicCompatStream) nextLine() (string, bool) {
 		case errors.Is(err, io.EOF), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			// 正常收流或取消：不记日志。
 		default:
-			logger.L().Warn(st.logPrefix+" stream: read error",
-				zap.Error(err),
-				zap.String("request_id", st.requestID),
-			)
+			logAnthropicCompatError(st.protected, st.logPrefix+" stream: read error", err, st.requestID)
 		}
 		return "", false
 	}
@@ -156,8 +158,11 @@ func (st *anthropicCompatStream) observe(event *apicompat.AnthropicStreamEvent, 
 		}
 	case "error":
 		st.upstreamErrPayload = payload
-		st.upstreamErrType = firstNonEmpty(gjson.Get(payload, "error.type").String(), "upstream_error")
-		st.upstreamErrMessage = firstNonEmpty(sanitizeUpstreamErrorMessage(gjson.Get(payload, "error.message").String()), "upstream stream error")
+		st.upstreamErrType, st.upstreamErrMessage = "upstream_error", "upstream stream error"
+		if !st.protected {
+			st.upstreamErrType = firstNonEmpty(gjson.Get(payload, "error.type").String(), st.upstreamErrType)
+			st.upstreamErrMessage = firstNonEmpty(sanitizeUpstreamErrorMessage(gjson.Get(payload, "error.message").String()), st.upstreamErrMessage)
+		}
 		_ = st.body.Close()
 		logger.L().Warn(st.logPrefix+" stream: upstream error event",
 			zap.String("request_id", st.requestID),
@@ -166,6 +171,18 @@ func (st *anthropicCompatStream) observe(event *apicompat.AnthropicStreamEvent, 
 			zap.Bool("client_disconnected", st.clientDisconnected),
 		)
 	}
+}
+
+func logAnthropicCompatError(protected bool, message string, err error, requestID string, eventType ...string) {
+	if protected {
+		logger.L().Warn(message)
+		return
+	}
+	fields := []zap.Field{zap.Error(err), zap.String("request_id", requestID)}
+	if len(eventType) > 0 {
+		fields = append(fields, zap.String("event_type", eventType[0]))
+	}
+	logger.L().Warn(message, fields...)
 }
 
 // failure 返回客户端在线、上游未发出结束事件即中断时的失败原因：上游流内

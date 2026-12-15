@@ -28,6 +28,9 @@ func logOpenAIInstructionsRequiredDebug(
 	requestBody []byte,
 	upstreamBody []byte,
 ) {
+	if IsPrivacyProtected(c) {
+		return
+	}
 	msg := strings.TrimSpace(upstreamMsg)
 	if !isOpenAIInstructionsRequiredError(upstreamStatusCode, msg, upstreamBody) {
 		return
@@ -574,6 +577,10 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 			UpstreamStatus: resp.StatusCode,
 		})
 		setOpsUpstreamError(c, resp.StatusCode, cyberMsg, truncateString(string(body), 2048))
+		if IsPrivacyProtected(c) {
+			writeOpenAIPassthroughErrorEnvelope(c, resp.StatusCode, nil, "Request blocked by upstream policy")
+			return nil, fmt.Errorf("openai cyber_policy: %d", resp.StatusCode)
+		}
 		writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 		contentType := resp.Header.Get("Content-Type")
 		if contentType == "" {
@@ -588,7 +595,11 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	if account != nil && account.Platform == PlatformGrok && isGrokContentPolicyRejection(resp.StatusCode, body) {
 		clientMsg := grokContentPolicyClientMessage(body)
 		setOpsUpstreamError(c, resp.StatusCode, clientMsg, truncateString(string(body), 2048))
-		writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+		if IsPrivacyProtected(c) {
+			clientMsg = "Request blocked by upstream policy"
+		} else {
+			writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+		}
 		MarkResponseCommitted(c)
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": gin.H{
@@ -602,7 +613,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -612,7 +623,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	logOpenAIInstructionsRequiredDebug(ctx, c, account, resp.StatusCode, upstreamMsg, requestBody, body)
 
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		logger.LegacyPrintf("service.openai_gateway",
 			"OpenAI upstream error %d (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,
@@ -656,6 +667,10 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		"Upstream request failed",
 	); matched {
 		MarkResponseCommitted(c)
+		if IsPrivacyProtected(c) {
+			writeOpenAIPassthroughErrorEnvelope(c, status, nil, "Upstream request failed")
+			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
+		}
 		c.JSON(status, gin.H{
 			"error": gin.H{
 				"type":    errType,
@@ -692,7 +707,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 				"message": "Upstream gateway error",
 			},
 		})
-		if upstreamMsg == "" {
+		if upstreamMsg == "" || IsPrivacyProtected(c) {
 			return nil, fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 		}
 		return nil, fmt.Errorf("upstream error: %d (not in custom error codes) message=%s", resp.StatusCode, upstreamMsg)
@@ -755,9 +770,21 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 				if window := grokContextWindowForClient(resp.Header, exceeded.Window); window > 0 {
 					c.Header(grokContextWindowHeader, strconv.FormatInt(window, 10))
 				}
+				if IsPrivacyProtected(c) {
+					writeOpenAIContextLengthExceededError(c, resp.StatusCode, "Context length exceeded")
+					return nil, fmt.Errorf("upstream error: %d context_length_exceeded", resp.StatusCode)
+				}
 				writeOpenAIContextLengthExceededError(c, resp.StatusCode, exceeded.Message)
 				return nil, fmt.Errorf("upstream error: %d context_length_exceeded message=%s", resp.StatusCode, exceeded.Message)
 			}
+		}
+		if IsPrivacyProtected(c) {
+			if isOpenAIContextWindowError(upstreamMsg, body) {
+				writeOpenAIContextLengthExceededError(c, resp.StatusCode, "Context length exceeded")
+			} else {
+				writeOpenAIUpstreamClientError(c, resp.StatusCode, nil, "")
+			}
+			return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}
 		writeOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg)
 		if upstreamMsg == "" {
@@ -792,7 +819,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		errType = "upstream_error"
 		errMsg = "Upstream request failed"
 	}
-	if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
+	if !IsPrivacyProtected(c) && isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
 		errMsg = upstreamMsg
 	}
 
@@ -807,7 +834,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		},
 	})
 
-	if upstreamMsg == "" {
+	if upstreamMsg == "" || IsPrivacyProtected(c) {
 		return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 	}
 	return nil, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
@@ -845,11 +872,11 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		})
 		setOpsUpstreamError(c, resp.StatusCode, cyberMsg, truncateString(string(body), 2048))
 		clientMsg := cyberMsg
-		if clientMsg == "" {
+		if clientMsg == "" || IsPrivacyProtected(c) {
 			clientMsg = "Request blocked by upstream cyber-security policy"
 		}
 		writeError(c, resp.StatusCode, "invalid_request_error", clientMsg)
-		if cyberMsg == "" {
+		if cyberMsg == "" || IsPrivacyProtected(c) {
 			return nil, fmt.Errorf("openai cyber_policy: %d", resp.StatusCode)
 		}
 		return nil, fmt.Errorf("openai cyber_policy: %s", cyberMsg)
@@ -857,6 +884,9 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	if account != nil && account.Platform == PlatformGrok && isGrokContentPolicyRejection(resp.StatusCode, body) {
 		clientMsg := grokContentPolicyClientMessage(body)
 		setOpsUpstreamError(c, resp.StatusCode, clientMsg, truncateString(string(body), 2048))
+		if IsPrivacyProtected(c) {
+			clientMsg = "Request blocked by upstream policy"
+		}
 		MarkResponseCommitted(c)
 		writeError(c, http.StatusForbidden, "invalid_request_error", clientMsg)
 		return nil, fmt.Errorf("grok content policy rejection: %s", clientMsg)
@@ -869,7 +899,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -877,6 +907,9 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		upstreamDetail = truncateString(string(body), maxBytes)
 	}
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
+	if IsPrivacyProtected(c) {
+		upstreamMsg = "Upstream request failed"
+	}
 
 	// Apply error passthrough rules
 	if status, errType, errMsg, matched := applyErrorPassthroughRule(
@@ -884,6 +917,9 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		http.StatusBadGateway, "api_error", "Upstream request failed",
 	); matched {
 		MarkResponseCommitted(c)
+		if IsPrivacyProtected(c) {
+			errMsg = "Upstream request failed"
+		}
 		writeError(c, status, errType, errMsg)
 		if upstreamMsg == "" {
 			upstreamMsg = errMsg

@@ -95,13 +95,13 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	toolSearch := apicompat.HasToolSearchTool(effectiveTools)
 	namespaceTools := apicompat.NamespaceToolNames(effectiveTools)
 
-	// 自愈回写：历史里带明文 summary 的 reasoning item 刷新进缓存，覆盖 Redis
-	// 被 flush / 跨实例漂移后同 id 的 encrypted-only 副本无法再取明文的情况。
-	s.recacheReasoningItemsFromInput(responsesReq.Input)
-
-	chatReq, err := apicompat.ResponsesToChatCompletionsRequestWithOptions(&responsesReq, &apicompat.ResponsesToChatOptions{
-		ReasoningContentByID: s.reasoningContentByID,
-	})
+	options := s.responsesChatOptions(c, &responsesReq)
+	cacheReasoning := options.ReasoningContentByID != nil
+	if cacheReasoning {
+		// 刷新本次历史中的明文摘要，供后续只携带加密内容的轮次回查。
+		s.recacheReasoningItemsFromInput(responsesReq.Input)
+	}
+	chatReq, err := apicompat.ResponsesToChatCompletionsRequestWithOptions(&responsesReq, options)
 	if err != nil {
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, fmt.Errorf("convert responses to chat completions: %w", err)
@@ -170,9 +170,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	}
 
 	if clientStream {
-		return s.streamChatCompletionsAsResponses(c, resp, account, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		return s.streamChatCompletionsAsResponses(c, resp, account, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, cacheReasoning)
 	}
-	return s.bufferChatCompletionsAsResponses(c, resp, account, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+	return s.bufferChatCompletionsAsResponses(c, resp, account, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, cacheReasoning)
 }
 
 func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
@@ -189,6 +189,7 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 	reasoningEffort *string,
 	serviceTier *string,
 	startTime time.Time,
+	cacheReasoning bool,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	ccResp, usage, err := s.readCCUpstreamJSONResponse(c, resp, account, upstreamModel, writeOpenAIResponsesFallbackError)
@@ -196,7 +197,9 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 		return nil, err
 	}
 	responsesResp := apicompat.ChatCompletionsResponseToResponses(ccResp, originalModel, customTools, functionTools, toolSearch, namespaceTools)
-	s.cacheReasoningItemsFromOutput(responsesResp.Output)
+	if cacheReasoning {
+		s.cacheReasoningItemsFromOutput(responsesResp.Output)
+	}
 
 	if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
@@ -234,6 +237,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	reasoningEffort *string,
 	serviceTier *string,
 	startTime time.Time,
+	cacheReasoning bool,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
@@ -254,16 +258,16 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 			sse, err := apicompat.ResponsesEventToSSE(event)
 			if err != nil {
 				logger.L().Warn("openai responses chat fallback: failed to marshal stream event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
+					openAIUpstreamLogField(c, zap.Error(err)),
+					openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				)
 				continue
 			}
 			if _, err := fmt.Fprint(c.Writer, sse); err != nil {
 				clientDisconnected = true
 				logger.L().Debug("openai responses chat fallback: client disconnected, continuing to drain upstream for billing",
-					zap.Error(err),
-					zap.String("request_id", requestID),
+					openAIUpstreamLogField(c, zap.Error(err)),
+					openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				)
 				return
 			}
@@ -273,7 +277,9 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 
 	scan := s.scanCCStream(c, resp, account, upstreamModel, "openai responses chat fallback", requestID, startTime, func(chunk *apicompat.ChatCompletionsChunk) {
 		events := apicompat.ChatCompletionsChunkToResponsesEvents(chunk, state)
-		s.cacheReasoningItemsFromEvents(events)
+		if cacheReasoning {
+			s.cacheReasoningItemsFromEvents(events)
+		}
 		writeEvents(events)
 	})
 
@@ -315,7 +321,9 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	}
 
 	finalEvents := apicompat.FinalizeChatCompletionsResponsesStream(state)
-	s.cacheReasoningItemsFromEvents(finalEvents)
+	if cacheReasoning {
+		s.cacheReasoningItemsFromEvents(finalEvents)
+	}
 	writeEvents(finalEvents)
 	if !clientDisconnected {
 		writeStreamHeaders()
@@ -327,7 +335,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		}
 	}
 	if !scan.SawDone {
-		logCCStreamMissingDoneSentinel("openai responses chat fallback", requestID)
+		logCCStreamMissingDoneSentinel("openai responses chat fallback", openAIUpstreamLogValue(c, requestID))
 	}
 
 	return &OpenAIForwardResult{
@@ -363,6 +371,16 @@ func chatChunkStartsResponsesOutput(chunk *apicompat.ChatCompletionsChunk) bool 
 // responsesReasoningCacheTTL 是 reasoning 缓存（按 reasoning item id）的过期时间。
 // Codex 会话可能跨多天恢复历史，取 7 天。
 const responsesReasoningCacheTTL = 7 * 24 * time.Hour
+
+// 禁止持久化的请求也不能按 item id 从旧缓存恢复明文。当前请求携带的
+// summary 仍由协议转换器直接处理，不依赖缓存。
+func (s *OpenAIGatewayService) responsesChatOptions(c *gin.Context, req *apicompat.ResponsesRequest) *apicompat.ResponsesToChatOptions {
+	options := &apicompat.ResponsesToChatOptions{}
+	if s != nil && s.cache != nil && !IsPrivacyProtected(c) && (req.Store == nil || *req.Store) {
+		options.ReasoningContentByID = s.reasoningContentByID
+	}
+	return options
+}
 
 // reasoningContentByID 按 reasoning item id 回查缓存的 reasoning 全文，供
 // Responses→CC 桥接在客户端不回传明文 summary（encrypted-only reasoning

@@ -40,9 +40,9 @@ var gatewayTransportFailoverBody = []byte(`{"type":"error","error":{"type":"upst
 // response (failover, or a protocol-correct error once failover is exhausted).
 func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, event OpsUpstreamErrorEvent) error {
 	if isClientCanceledTransportError(ctx, err) {
-		return err
+		return gatewayReportedError(IsPrivacyProtected(c), err)
 	}
-	safeErr := sanitizeUpstreamErrorMessage(err.Error())
+	safeErr := sanitizeUpstreamErrorMessage(gatewayReportedError(IsPrivacyProtected(c), err).Error())
 	setOpsUpstreamError(c, 0, safeErr, "")
 	event.ProxyID, event.ProxyName = opsUpstreamProxyAttribution(account)
 	event.Platform = account.Platform
@@ -56,7 +56,7 @@ func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gi
 	// Client disconnected: do NOT fail over to another account and do NOT
 	// evict this one — the upstream never had a chance to exhibit a fault.
 	if errors.Is(err, context.Canceled) || (errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return err
+		return gatewayReportedError(IsPrivacyProtected(c), err)
 	}
 
 	// Transport attempt left local validation; count Ollama Cloud activity.

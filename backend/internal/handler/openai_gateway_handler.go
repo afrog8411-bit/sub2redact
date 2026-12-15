@@ -4190,7 +4190,7 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 		// check a 413 rule can never match on the native /responses path,
 		// because the body-limit branch returns before the generic rule
 		// lookup further down.
-		if h.applyOpenAIFailoverPassthroughRule(c, failoverErr.StatusCode, failoverErr.ResponseBody, streamStarted) {
+		if h.applyOpenAIFailoverPassthroughRule(c, failoverErr, streamStarted) {
 			return
 		}
 		service.SetOpsUpstreamError(c, http.StatusRequestEntityTooLarge, service.OpenAIRequestBodyTooLargeClientMessage, "")
@@ -4252,7 +4252,7 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	}
 
 	// 先检查透传规则
-	if h.applyOpenAIFailoverPassthroughRule(c, statusCode, responseBody, streamStarted) {
+	if h.applyOpenAIFailoverPassthroughRule(c, failoverErr, streamStarted) {
 		return
 	}
 
@@ -4274,10 +4274,17 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 // body-too-large branch that otherwise returns a fixed 413.
 func (h *OpenAIGatewayHandler) applyOpenAIFailoverPassthroughRule(
 	c *gin.Context,
-	statusCode int,
-	responseBody []byte,
+	failoverErr *service.UpstreamFailoverError,
 	streamStarted bool,
 ) bool {
+	if service.IsPrivacyProtected(c) {
+		status, matched := failoverErr.ApplyProtectedOpenAIHTTPRule(c, h.errorPassthroughService)
+		if matched {
+			h.handleStreamingAwareError(c, status, "upstream_error", "Upstream request failed", streamStarted)
+		}
+		return matched
+	}
+	statusCode, responseBody := failoverErr.StatusCode, failoverErr.ResponseBody
 	if h.errorPassthroughService == nil || statusCode <= 0 || len(responseBody) == 0 {
 		return false
 	}
@@ -5075,13 +5082,28 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	c.Set(cyberPolicyRecordedKey, true)
 	model = clientRequestedModel(c, model)
 
+	background := moderationContext(c, context.Background())
+	protected := service.PrivacyProtectedContext(background)
 	requestID := c.Writer.Header().Get("X-Request-Id")
+	if protected {
+		requestID = ""
+		if c.Request != nil {
+			requestID = contentModerationRequestID(c.Request.Context())
+		}
+		// Keep the original classification and usage, without retaining a
+		// reference to upstream text or mutating the gateway's live mark.
+		summary := *mark
+		summary.Message, summary.Body = "", ""
+		mark = &summary
+	}
 	var userID, apiKeyID int64
 	var userEmail, apiKeyName, groupName string
 	var groupID *int64
 	if apiKey != nil {
 		apiKeyID = apiKey.ID
-		apiKeyName = apiKey.Name
+		if !protected {
+			apiKeyName = apiKey.Name
+		}
 		groupID = apiKey.GroupID
 		if apiKey.User != nil {
 			userID = apiKey.User.ID
@@ -5129,7 +5151,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	pricingAt := service.RequestPricingAtFromContext(requestCtx)
 	apiKeyPrefix := ""
-	if apiKey != nil {
+	if apiKey != nil && !protected {
 		apiKeyPrefix = keyPrefix(apiKey.Key, 8)
 	}
 	opsMeta := cyberPolicyOpsErrorMeta{
@@ -5153,13 +5175,13 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	if gwSvc != nil && apiKey != nil && !cyberLogOnly {
 		block := buildCyberSessionBlock(apiKey.ID, c, cyberBlockBody)
 		if len(block.Keys) > 0 {
-			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			blockCtx, cancel := context.WithTimeout(background, 500*time.Millisecond)
 			gwSvc.MarkCyberSessionBlocked(blockCtx, block)
 			cancel()
 		}
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(background, 30*time.Second)
 		defer cancel()
 		if cmSvc != nil {
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
@@ -5203,7 +5225,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 				ChannelUsageFields: channelFields,
 			})
 		}
-		if opsSvc != nil && !isProtectedOpsRequest(c) {
+		if opsSvc != nil && !protected {
 			enqueueOpsErrorLog(opsSvc, buildCyberPolicyOpsErrorEntry(opsMeta, mark))
 		}
 	}()

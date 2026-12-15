@@ -134,7 +134,7 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 		return nil
 	}
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -352,8 +352,8 @@ func (s *OpenAIGatewayService) scanCCStream(
 		var chunk apicompat.ChatCompletionsChunk
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			logger.L().Warn(logPrefix+": failed to parse chat stream chunk",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 			continue
 		}
@@ -367,8 +367,8 @@ func (s *OpenAIGatewayService) scanCCStream(
 	if err := scanner.Err(); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn(logPrefix+": stream read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 		}
 		st.Err = err

@@ -362,8 +362,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				if _, werr := c.Writer.WriteString(pending + "\n"); werr != nil {
 					clientDisconnected = true
 					logger.L().Debug("openai chat_completions raw: client disconnected, continuing to drain upstream for billing",
-						zap.Error(werr),
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.Error(werr)),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 					return
 				}
@@ -374,8 +374,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		if _, werr := c.Writer.WriteString(line + "\n"); werr != nil {
 			clientDisconnected = true
 			logger.L().Debug("openai chat_completions raw: client disconnected, continuing to drain upstream for billing",
-				zap.Error(werr),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(werr)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 		}
 	}
@@ -430,8 +430,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	scanErr := scanner.Err()
 	if scanErr != nil && !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
 		logger.L().Warn("openai chat_completions raw: stream read error",
-			zap.Error(scanErr),
-			zap.String("request_id", requestID),
+			openAIUpstreamLogField(c, zap.Error(scanErr)),
+			openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 		)
 	}
 
@@ -450,8 +450,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			cause = ErrOpenAIUpstreamStreamTruncated
 		}
 		logger.L().Warn("openai chat_completions raw: upstream stream truncated before terminal chunk",
-			zap.Error(cause),
-			zap.String("request_id", requestID),
+			openAIUpstreamLogField(c, zap.Error(cause)),
+			openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			zap.Int64("account_id", account.ID),
 			zap.String("upstream_model", upstreamModel),
 			zap.Bool("saw_sse_data", terminal.sawDataLine),
@@ -477,8 +477,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				if _, werr := c.Writer.WriteString(pending + "\n"); werr != nil {
 					clientDisconnected = true
 					logger.L().Debug("openai chat_completions raw: client disconnected during final flush",
-						zap.Error(werr),
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.Error(werr)),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 					break
 				}

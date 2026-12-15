@@ -175,8 +175,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-		upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
-		upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
+		upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
 
 		// Apply account policies even for statuses outside the default failover list.
 		shouldDisable := false
@@ -222,10 +221,11 @@ func (s *GatewayService) ForwardAsChatCompletions(
 			c, account.Platform, resp.StatusCode, respBody,
 			http.StatusBadGateway, "server_error", "Upstream request failed",
 		); matched {
-			writeGatewayCCError(c, status, errType, errMsg)
+			writeGatewayCCError(c, status, errType, gatewayClientErrorMessage(c, errMsg))
 			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
 		}
 
+		upstreamMsg = gatewayClientErrorMessage(c, upstreamMsg)
 		statusCode, message := mapCompatClientError(resp.StatusCode, upstreamMsg)
 		writeGatewayCCError(c, statusCode, "server_error", message)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
@@ -301,7 +301,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
-	streamStatus := &anthropicCompatStream{body: resp.Body}
+	streamStatus := &anthropicCompatStream{body: resp.Body, protected: IsPrivacyProtected(c)}
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -365,14 +365,11 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 
 	if err := scanner.Err(); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			logger.L().Warn("forward_as_cc buffered: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
+			logAnthropicCompatError(streamStatus.protected, "forward_as_cc buffered: read error", err, requestID)
 		}
 	}
 
-	streamStatus.readErr = scanner.Err()
+	streamStatus.readErr = gatewayReportedError(streamStatus.protected, scanner.Err())
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
 		writeGatewayCCError(c, http.StatusBadGateway, "server_error", failure.message)

@@ -2108,6 +2108,9 @@ func (s *OpenAIGatewayService) tempUnscheduleGrok(ctx context.Context, account *
 	if s == nil || account == nil {
 		return
 	}
+	if PrivacyProtectedContext(ctx) {
+		reason = "grok upstream error"
+	}
 	until := time.Now().Add(cooldown)
 	if account.TempUnschedulableUntil != nil && account.TempUnschedulableUntil.After(until) {
 		until = *account.TempUnschedulableUntil

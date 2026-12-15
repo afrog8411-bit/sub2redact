@@ -97,11 +97,12 @@ func isClientCanceledTransportError(ctx context.Context, err error) bool {
 // (failover, or a protocol-correct error once failover is exhausted).
 //
 // passthrough tags the Ops error event for the OpenAI passthrough forward path.
-func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, passthrough bool) error {
+func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, passthrough bool) (returnedErr error) {
+	defer protectOpenAIForwardError(c, &returnedErr)
 	if isClientCanceledTransportError(ctx, err) {
 		return err
 	}
-	safeErr := sanitizeUpstreamErrorMessage(err.Error())
+	safeErr := sanitizeUpstreamErrorMessage(openAIUpstreamLogError(c, err).Error())
 	setOpsUpstreamError(c, 0, safeErr, "")
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),

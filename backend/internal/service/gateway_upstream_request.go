@@ -245,24 +245,17 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, modelID)
 
-	// === DEBUG: 打印上游转发请求（headers + body 摘要），与 CLIENT_ORIGINAL 对比 ===
-	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
-		"url":                 req.URL.String(),
-		"token_type":          tokenType,
-		"mimic_claude_code":   strconv.FormatBool(mimicClaudeCode),
-		"fingerprint_applied": strconv.FormatBool(fingerprint != nil),
-		"enable_fp":           strconv.FormatBool(enableFP),
-		"enable_mpt":          strconv.FormatBool(enableMPT),
-	})
-
-	// Always capture a compact fingerprint line for later error diagnostics.
-	// We only print it when needed (or when the explicit debug flag is enabled).
-	if c != nil && tokenType == "oauth" {
-		c.Set(claudeMimicDebugInfoKey, newClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
+	if s.gatewayContentDebugAllowed() && !IsPrivacyProtected(c) {
+		s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
+			"url":                 req.URL.String(),
+			"token_type":          tokenType,
+			"mimic_claude_code":   strconv.FormatBool(mimicClaudeCode),
+			"fingerprint_applied": strconv.FormatBool(fingerprint != nil),
+			"enable_fp":           strconv.FormatBool(enableFP),
+			"enable_mpt":          strconv.FormatBool(enableMPT),
+		})
 	}
-	if s.debugClaudeMimicEnabled() {
-		logClaudeMimicDebug(req, body, account, tokenType, mimicClaudeCode)
-	}
+	s.captureClaudeMimicDebug(c, req, body, account, tokenType, mimicClaudeCode)
 
 	// 发送前记录本次实际出站端点与最终映射模型：Do 之后即使 404/500 等失败
 	// 没有 ForwardResult，错误日志也能报告真实上游路径（含错误拼接，如
@@ -398,12 +391,14 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 		setHeaderRaw(req.Header, "anthropic-beta", finalBeta)
 	}
 
-	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD_VERTEX_ANTHROPIC", req.Header, vertexBody, map[string]string{
-		"url":        req.URL.String(),
-		"token_type": "service_account",
-		"model":      modelID,
-		"stream":     strconv.FormatBool(reqStream),
-	})
+	if s.gatewayContentDebugAllowed() && !IsPrivacyProtected(c) {
+		s.debugLogGatewaySnapshot("UPSTREAM_FORWARD_VERTEX_ANTHROPIC", req.Header, vertexBody, map[string]string{
+			"url":        req.URL.String(),
+			"token_type": "service_account",
+			"model":      modelID,
+			"stream":     strconv.FormatBool(reqStream),
+		})
+	}
 
 	// 与直连路径一致：发送前记录实际出站端点与最终模型，失败也保留。
 	SetOpsUpstreamRequestTarget(c, req, modelID)

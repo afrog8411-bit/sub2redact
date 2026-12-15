@@ -32,7 +32,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	body []byte,
 	promptCacheKey string,
 	defaultMappedModel string,
-) (*OpenAIForwardResult, error) {
+) (returnedResult *OpenAIForwardResult, returnedErr error) {
+	defer protectOpenAIForwardError(c, &returnedErr)
 	// 工具 Schema 清洗必须先于所有分流：下游每条路径（原生 Anthropic 直通、
 	// Chat Completions 转换、Responses 转换）都会把 tools 原样带给上游，而
 	// xAI / Moonshot 等严格校验方会因 input_schema 里的 required:null 或
@@ -217,7 +218,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if previousResponseID != "" {
 		logFields = append(logFields,
 			zap.Bool("compat_previous_response_id_attached", true),
-			zap.String("compat_previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen)),
+			openAIUpstreamLogField(c, zap.String("compat_previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen))),
 		)
 	}
 	if compatTurnState != "" {
@@ -486,7 +487,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		logger.L().Info("openai messages: retrying after stripping invalid Grok encrypted_content",
 			zap.Int64("account_id", account.ID),
 			zap.Bool("cache_identity_present", strings.TrimSpace(grokCacheIdentity) != ""),
-			zap.String("upstream_error_preview", truncateOpenAIWSLogValue(string(respBody), 240)),
+			openAIUpstreamLogField(c, zap.String("upstream_error_preview", truncateOpenAIWSLogValue(string(respBody), 240))),
 		)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -509,7 +510,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			}
 			logger.L().Info("openai messages: previous_response_id unavailable, retrying without continuation",
 				zap.Int64("account_id", account.ID),
-				zap.String("previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen)),
+				openAIUpstreamLogField(c, zap.String("previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen))),
 				zap.String("upstream_model", upstreamModel),
 			)
 			return s.ForwardAsAnthropic(ctx, c, account, body, promptCacheKey, defaultMappedModel)
@@ -670,11 +671,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 				UpstreamOutTok: usage.OutputTokens,
 			})
 			clientMsg := msg
-			if clientMsg == "" {
+			if clientMsg == "" || IsPrivacyProtected(c) {
 				clientMsg = "Request blocked by upstream cyber-security policy"
 			}
 			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", clientMsg)
-			return nil, fmt.Errorf("openai cyber_policy: %s", msg)
+			return nil, fmt.Errorf("openai cyber_policy: %s", gatewayClientErrorMessage(c, msg))
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
 		if openAIStreamFailedEventShouldFailover(payload, message) {
@@ -690,9 +691,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 				errMsg = message
 			}
 			MarkResponseCommitted(c)
+			errMsg = gatewayClientErrorMessage(c, errMsg)
 			writeAnthropicError(c, status, errType, errMsg)
 			return nil, fmt.Errorf("upstream response failed (passthrough): %s", errMsg)
 		}
+		message = gatewayClientErrorMessage(c, message)
 		writeAnthropicError(c, http.StatusBadGateway, "api_error", message)
 		return nil, fmt.Errorf("upstream response failed: %s", message)
 	}
@@ -976,8 +979,8 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 			if ev.err != nil {
 				if !errors.Is(ev.err, context.Canceled) && !errors.Is(ev.err, context.DeadlineExceeded) {
 					logger.L().Warn(logPrefix+": read error",
-						zap.Error(ev.err),
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.Error(ev.err)),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 				}
 				return nil, usage, acc, prior, &openAICompatBufferedReadError{cause: ev.err}
@@ -997,8 +1000,8 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 			var event apicompat.ResponsesStreamEvent
 			if err := json.Unmarshal([]byte(payload), &event); err != nil {
 				logger.L().Warn(logPrefix+": failed to parse event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
+					openAIUpstreamLogField(c, zap.Error(err)),
+					openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				)
 				continue
 			}
@@ -1024,7 +1027,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 		case <-timeoutCh:
 			_ = resp.Body.Close()
 			logger.L().Warn(logPrefix+": data interval timeout",
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				zap.Duration("interval", streamInterval),
 			)
 			return nil, usage, acc, prior, fmt.Errorf("stream data interval timeout")
@@ -1153,8 +1156,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		var event apicompat.ResponsesStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			logger.L().Warn("openai messages stream: failed to parse event",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 			return false
 		}
@@ -1192,7 +1195,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					})
 					if !clientDisconnected {
 						clientMsg := msg
-						if clientMsg == "" {
+						if clientMsg == "" || IsPrivacyProtected(c) {
 							clientMsg = "Request blocked by upstream cyber-security policy"
 						}
 						if emit(buildAnthropicStreamErrorSSE("invalid_request_error", clientMsg), true) == nil {
@@ -1228,6 +1231,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					errStatus, errType, errMsg = status, et, em
 					MarkResponseCommitted(c)
 				}
+				errMsg = gatewayClientErrorMessage(c, errMsg)
 				if !clientDisconnected {
 					if !clientOutputStarted && held.Len() == 0 {
 						writeAnthropicError(c, errStatus, errType, errMsg)
@@ -1248,15 +1252,15 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
 				if err != nil {
 					logger.L().Warn("openai messages stream: failed to marshal event",
-						zap.Error(err),
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.Error(err)),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 					continue
 				}
 				if err := emit(sse, isTerminalEvent || evt.Type == "content_block_delta"); err != nil {
 					clientDisconnected = true
 					logger.L().Info("openai messages stream: client disconnected, continuing to drain upstream for billing",
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 					break
 				}
@@ -1287,7 +1291,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				if err := emit(sse, true); err != nil {
 					clientDisconnected = true
 					logger.L().Info("openai messages stream: client disconnected during final flush",
-						zap.String("request_id", requestID),
+						openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 					)
 					break
 				}
@@ -1304,8 +1308,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	handleScanErr := func(err error) {
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn("openai messages stream: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 		}
 	}
@@ -1460,7 +1464,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				return resultWithUsage(), fmt.Errorf("stream usage incomplete after timeout")
 			}
 			logger.L().Warn("openai messages stream: data interval timeout",
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				zap.String("model", originalModel),
 				zap.Duration("interval", streamInterval),
 			)
@@ -1486,7 +1490,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if err != nil {
 				// Client disconnected
 				logger.L().Info("openai messages stream: client disconnected during keepalive",
-					zap.String("request_id", requestID),
+					openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				)
 				clientDisconnected = true
 				continue

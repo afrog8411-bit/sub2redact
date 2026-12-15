@@ -1185,7 +1185,7 @@ func logCodexCLIOnlyDetection(ctx context.Context, c *gin.Context, account *Acco
 }
 
 func appendCodexCLIOnlyRejectedRequestFields(fields []zap.Field, c *gin.Context, body []byte) []zap.Field {
-	if c == nil || c.Request == nil {
+	if c == nil || c.Request == nil || IsPrivacyProtected(c) {
 		return fields
 	}
 

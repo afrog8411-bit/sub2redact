@@ -135,6 +135,7 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
 		}
+		upstreamMsg = gatewayClientErrorMessage(c, upstreamMsg)
 		writeChatCompletionsError(c, mapUpstreamStatusCode(resp.StatusCode), "server_error", upstreamMsg)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 	}
@@ -182,15 +183,15 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 	logReadErr := func(err error) {
 		if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn("openai cc via native anthropic buffered: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 		}
 	}
 	onIdle := func() (*OpenAIForwardResult, error) {
 		_ = resp.Body.Close()
 		logger.L().Warn("openai cc via native anthropic buffered: data interval timeout",
-			zap.String("request_id", requestID),
+			openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			zap.Duration("interval", streamInterval),
 		)
 		writeChatCompletionsError(c, http.StatusBadGateway, "server_error", "Upstream stream data interval timeout")
@@ -269,7 +270,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
-		writeChatCompletionsError(c, http.StatusBadGateway, "server_error", failure.message)
+		writeChatCompletionsError(c, http.StatusBadGateway, "server_error", gatewayClientErrorMessage(c, failure.message))
 		return &OpenAIForwardResult{
 			RequestID: requestID, UpstreamHeaders: resp.Header, Usage: claudeUsageToOpenAIUsage(&usage),
 			Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
@@ -381,8 +382,8 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	logReadErr := func(err error) {
 		if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn("openai cc via native anthropic stream: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.Error(err)),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 			)
 		}
 	}
@@ -392,7 +393,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		_ = resp.Body.Close()
 		if !clientDisconnected {
 			logger.L().Warn("openai cc via native anthropic stream: data interval timeout",
-				zap.String("request_id", requestID),
+				openAIUpstreamLogField(c, zap.String("request_id", requestID)),
 				zap.Duration("interval", streamInterval),
 			)
 		}

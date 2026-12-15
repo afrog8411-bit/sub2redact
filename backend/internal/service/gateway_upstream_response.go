@@ -370,37 +370,12 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		// 读取失败时 body 可能被截断，错误分类会基于不完整数据；记录日志以便排查，
 		// 避免静默吞掉导致误判。
 		logger.LegacyPrintf("service.gateway", "[Forward] Failed to fully read upstream error body: Account=%d(%s) Status=%d err=%v",
-			account.ID, account.Name, resp.StatusCode, readErr)
+			account.ID, account.Name, resp.StatusCode, gatewayReportedError(IsPrivacyProtected(c), readErr))
 	}
 
-	// 调试日志：打印上游错误响应
-	logger.LegacyPrintf("service.gateway", "[Forward] Upstream error (non-retryable): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-		account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(body), 1000))
-
-	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
-	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
-
-	// Print a compact upstream request fingerprint when we hit the Claude Code OAuth
-	// credential scope error. This avoids requiring env-var tweaks in a fixed deploy.
-	if isClaudeCodeCredentialScopeError(upstreamMsg) && c != nil {
-		if line := claudeMimicDebugLineFromContext(c); strings.TrimSpace(line) != "" {
-			logger.LegacyPrintf("service.gateway", "[ClaudeMimicDebugOnError] status=%d request_id=%s %s",
-				resp.StatusCode,
-				resp.Header.Get("x-request-id"),
-				line,
-			)
-		}
-	}
-
-	// Enrich Ops error logs with upstream status + message, and optionally a truncated body snippet.
-	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
-		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
-		if maxBytes <= 0 {
-			maxBytes = 2048
-		}
-		upstreamDetail = truncateString(string(body), maxBytes)
-	}
+	logGatewayUpstreamFailure(c, account, resp, body, "[Forward] Upstream error (non-retryable)")
+	upstreamMsg, upstreamDetail := s.gatewayOpsErrorDetails(body)
+	s.logClaudeMimicOnError(c, resp, upstreamMsg)
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
@@ -430,7 +405,7 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	MarkResponseCommitted(c)
 
 	// 记录上游错误响应体摘要便于排障（可选：由配置控制；不回显到客户端）
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if !IsPrivacyProtected(c) && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		logger.LegacyPrintf("service.gateway",
 			"Upstream error %d (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,
@@ -451,9 +426,10 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		"upstream_error",
 		"Upstream request failed",
 	); matched {
+		errMsg = gatewayClientErrorMessage(c, errMsg)
 		writeGatewayErrorResponse(c, status, errType, errMsg)
 
-		summary := upstreamMsg
+		summary := gatewayClientErrorMessage(c, upstreamMsg)
 		if summary == "" {
 			summary = errMsg
 		}
@@ -469,6 +445,10 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 
 	switch resp.StatusCode {
 	case 400:
+		if IsPrivacyProtected(c) {
+			writeGatewayErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Upstream rejected the request")
+			return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
+		}
 		if gatewaySSEStarted(c) {
 			errType := strings.TrimSpace(gjson.GetBytes(body, "error.type").String())
 			if errType == "" {
@@ -511,7 +491,7 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		if account.IsBedrock() && isBedrockContentFilterError(resp.StatusCode, body) && upstreamMsg != "" {
 			statusCode = http.StatusBadRequest
 			errType = "invalid_request_error"
-			errMsg = upstreamMsg
+			errMsg = gatewayClientErrorMessage(c, upstreamMsg)
 			break
 		}
 		statusCode = http.StatusBadGateway
@@ -526,7 +506,7 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	// 返回自定义错误响应
 	writeGatewayErrorResponse(c, statusCode, errType, errMsg)
 
-	if upstreamMsg == "" {
+	if IsPrivacyProtected(c) || upstreamMsg == "" {
 		return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 	}
 	return nil, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
@@ -573,27 +553,8 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 
 	s.handleRetryExhaustedSideEffects(ctx, resp, account, requestedModel...)
 
-	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
-	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
-
-	if isClaudeCodeCredentialScopeError(upstreamMsg) && c != nil {
-		if line := claudeMimicDebugLineFromContext(c); strings.TrimSpace(line) != "" {
-			logger.LegacyPrintf("service.gateway", "[ClaudeMimicDebugOnError] status=%d request_id=%s %s",
-				resp.StatusCode,
-				resp.Header.Get("x-request-id"),
-				line,
-			)
-		}
-	}
-
-	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
-		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
-		if maxBytes <= 0 {
-			maxBytes = 2048
-		}
-		upstreamDetail = truncateString(string(respBody), maxBytes)
-	}
+	upstreamMsg, upstreamDetail := s.gatewayOpsErrorDetails(respBody)
+	s.logClaudeMimicOnError(c, resp, upstreamMsg)
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
@@ -607,7 +568,7 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 		Detail:             upstreamDetail,
 	})
 
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if !IsPrivacyProtected(c) && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		logger.LegacyPrintf("service.gateway",
 			"Upstream error %d retries_exhausted (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,
@@ -627,9 +588,10 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 		"upstream_error",
 		"Upstream request failed after retries",
 	); matched {
+		errMsg = gatewayClientErrorMessage(c, errMsg)
 		writeGatewayErrorResponse(c, status, errType, errMsg)
 
-		summary := upstreamMsg
+		summary := gatewayClientErrorMessage(c, upstreamMsg)
 		if summary == "" {
 			summary = errMsg
 		}
@@ -642,7 +604,7 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 	// 返回统一的重试耗尽错误响应
 	writeGatewayErrorResponse(c, http.StatusBadGateway, "upstream_error", "Upstream request failed after retries")
 
-	if upstreamMsg == "" {
+	if IsPrivacyProtected(c) || upstreamMsg == "" {
 		return nil, fmt.Errorf("upstream error: %d (retries exhausted)", resp.StatusCode)
 	}
 	return nil, fmt.Errorf("upstream error: %d (retries exhausted) message=%s", resp.StatusCode, upstreamMsg)
@@ -1168,6 +1130,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if sawTerminalEvent {
 					flushCarry()
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
@@ -1595,7 +1558,7 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, anthropicTooLargeError)
 	if err != nil {
-		return nil, err
+		return nil, gatewayReportedError(IsPrivacyProtected(c), err)
 	}
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -1611,7 +1574,7 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 		if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 			return nil, invalidNonStreamingJSONFailoverError(ctx, s.rateLimitService, resp, account, body, err, mappedModel)
 		}
-		return nil, fmt.Errorf("parse response: %w", err)
+		return nil, fmt.Errorf("parse response: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 	}
 
 	mergeRawAnthropicCacheCreationUsage(gjson.GetBytes(body, "usage"), &response.Usage)

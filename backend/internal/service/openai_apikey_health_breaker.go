@@ -89,6 +89,7 @@ func (s *RateLimitService) ObserveOpenAIAPIKeyHealthFailure(ctx context.Context,
 		TriggerThreshold:     settings.FailureThreshold,
 		TriggerWindowMinutes: settings.WindowMinutes,
 	}
+	state = s.retainedTempUnschedState(ctx, state)
 	reasonBytes, _ := json.Marshal(state)
 	reason := string(reasonBytes)
 	if reason == "" {

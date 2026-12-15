@@ -75,6 +75,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 			return nil
 		}
 	}
+	ctx := moderationContext(c, c.Request.Context())
 	legacyInput := buildContentModerationInput(c, apiKey, subject, protocol, model, body)
 	if strings.TrimSpace(stage) == "subsequent_turn" {
 		legacyInput.AccountID = boundAccountIDFromGinContext(c)
@@ -87,7 +88,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 			}
 			return &securityaudit.Decision{Kind: securityaudit.DecisionAllow, HTTPStatus: http.StatusOK, AllowNextStage: true}
 		}
-		legacyDecision := runContentModerationWithInput(c.Request.Context(), reqLog, legacy, legacyInput)
+		legacyDecision := runContentModerationWithInput(ctx, reqLog, legacy, legacyInput)
 		if legacyDecision == nil {
 			return nil
 		}
@@ -120,7 +121,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 				}
 			}
 			logSecurityAuditStart(reqLog, request, len(body), false)
-			decision := coordinator.Check(c.Request.Context(), request)
+			decision := coordinator.Check(ctx, request)
 			if decision.Kind == securityaudit.DecisionAllow {
 				c.Set(securityAuditWSDedupeContextKey, securityAuditWSDedupeEntry{
 					stage: request.Stage, turn: turnNo, bodyHash: bodyHash, decision: decision,
@@ -131,7 +132,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 		}
 	}
 	logSecurityAuditStart(reqLog, request, len(body), false)
-	decision := coordinator.Check(c.Request.Context(), request)
+	decision := coordinator.Check(ctx, request)
 	if decision.AllowNextStage && cacheCompletion {
 		c.Set(securityAuditCompletedContextKey, true)
 	}

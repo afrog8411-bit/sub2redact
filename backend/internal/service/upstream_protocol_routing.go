@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/gin-gonic/gin"
 )
 
 // resolveUpstreamProtocol 决定 OpenAI 网关本次请求发往上游的协议
@@ -119,14 +120,14 @@ func upstreamRoutingModel(account *Account, body []byte, defaultMappedModel stri
 
 // convertResponsesShapedChatBody 把发到 /v1/chat/completions 的 Responses 形状
 // 请求体（Cursor 兼容）转换为 Chat Completions 请求体。
-func (s *OpenAIGatewayService) convertResponsesShapedChatBody(body []byte) ([]byte, error) {
+func (s *OpenAIGatewayService) convertResponsesShapedChatBody(c *gin.Context, body []byte) ([]byte, error) {
 	var responsesReq apicompat.ResponsesRequest
 	if err := json.Unmarshal(body, &responsesReq); err != nil {
 		return nil, fmt.Errorf("parse responses-shaped chat completions request: %w", err)
 	}
 	chatReq, err := apicompat.ResponsesToChatCompletionsRequestWithOptions(
 		&responsesReq,
-		&apicompat.ResponsesToChatOptions{ReasoningContentByID: s.reasoningContentByID},
+		s.responsesChatOptions(c, &responsesReq),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", err)

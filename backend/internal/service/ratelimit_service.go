@@ -117,6 +117,19 @@ func (s *RateLimitService) SetOpenAIAPIKeyHealthCache(cache OpenAIAPIKeyHealthCa
 	s.openAIAPIKeyHealth = cache
 }
 
+// Background state updates sometimes outlive the request. Either signal is
+// sufficient to prohibit retaining upstream text, including in diagnostics.
+func (s *RateLimitService) protectUpstreamDetails(ctx context.Context) bool {
+	return (s != nil && s.cfg != nil && s.cfg.Gateway.ChatPrivacyPilot) || PrivacyProtectedContext(ctx)
+}
+
+func (s *RateLimitService) retainedUpstreamDetail(ctx context.Context, text string) string {
+	if s.protectUpstreamDetails(ctx) {
+		return ""
+	}
+	return text
+}
+
 // SetOpenAI403CounterCache 设置 OpenAI 403 连续失败计数器（可选依赖）
 func (s *RateLimitService) SetOpenAI403CounterCache(cache OpenAI403CounterCache) {
 	s.openAI403CounterCache = cache
@@ -407,7 +420,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 	// 未识别的错误（含普通频率限制）继续走下面的默认逻辑。
 	if account.IsCommandCode() && (statusCode == http.StatusPaymentRequired ||
 		statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests) {
-		if handled, disable := s.handleCommandCodeUsageError(ctx, account, statusCode, responseBody, upstreamMsg); handled {
+		if handled, disable := s.handleCommandCodeUsageError(ctx, account, statusCode, responseBody, s.retainedUpstreamDetail(ctx, upstreamMsg)); handled {
 			return disable
 		}
 	}
@@ -415,7 +428,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 	// 400 是请求错误，不能因回显的模型名或请求内容触发钱包冷却。
 	if account.IsCline() && (statusCode == http.StatusPaymentRequired ||
 		statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests) {
-		if s.handleClineError(ctx, account, statusCode, responseBody, upstreamMsg) {
+		if s.handleClineError(ctx, account, statusCode, responseBody, s.retainedUpstreamDetail(ctx, upstreamMsg)) {
 			return false
 		}
 		// 402 只会是积分不足：冷却没写进去也不能落到下面的 402 默认分支——那里永久置
@@ -509,7 +522,9 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 			// 这里仅依赖 InvalidateToken + SetTempUnschedulable 让账号在冷却期内不被调度，
 			// 冷却结束后由 token_provider 的 NeedsRefresh / token_refresh_service 走带分布式锁的正路刷新。
 			msg := "Authentication failed (401): invalid or expired credentials"
-			if upstreamMsg != "" {
+			if s.protectUpstreamDetails(ctx) {
+				msg = "OAuth 401: credentials require refresh"
+			} else if upstreamMsg != "" {
 				msg = "OAuth 401: " + upstreamMsg
 			}
 			if authAccount.Platform == PlatformAntigravity {
@@ -569,17 +584,19 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 		s.handleAuthError(ctx, account, msg)
 		shouldDisable = true
 	case 403:
-		logger.LegacyPrintf(
-			"service.ratelimit",
-			"[HandleUpstreamErrorRaw] account_id=%d platform=%s type=%s status=403 request_id=%s cf_ray=%s upstream_msg=%s raw_body=%s",
-			account.ID,
-			account.Platform,
-			account.Type,
-			strings.TrimSpace(headers.Get("x-request-id")),
-			strings.TrimSpace(headers.Get("cf-ray")),
-			upstreamMsg,
-			truncateForLog(responseBody, 1024),
-		)
+		if !s.protectUpstreamDetails(ctx) {
+			logger.LegacyPrintf(
+				"service.ratelimit",
+				"[HandleUpstreamErrorRaw] account_id=%d platform=%s type=%s status=403 request_id=%s cf_ray=%s upstream_msg=%s raw_body=%s",
+				account.ID,
+				account.Platform,
+				account.Type,
+				strings.TrimSpace(headers.Get("x-request-id")),
+				strings.TrimSpace(headers.Get("cf-ray")),
+				upstreamMsg,
+				truncateForLog(responseBody, 1024),
+			)
+		}
 		shouldDisable = s.handle403(ctx, account, upstreamMsg, responseBody)
 	case 429:
 		s.handle429(ctx, account, headers, responseBody)
@@ -976,8 +993,47 @@ func (s *RateLimitService) GeminiCooldown(ctx context.Context, account *Account)
 	return s.geminiQuotaService.CooldownForAccount(ctx, account)
 }
 
+// Some callers outside HandleUpstreamError pass an untrusted message directly.
+// Only retain known categories and the fixed signals read by recovery jobs.
+func privateAccountAuthError(message string) string {
+	category, _, _ := strings.Cut(message, ":")
+	switch category {
+	case "Organization disabled (400)", "Credit balance exhausted (400)", "Identity verification required (400)",
+		"Bedrock account blocked (400)", "Service account token rejected (400)",
+		"Token revoked (401)", "Unauthorized (401)", "OAuth 401 (no refresh_token)", "Authentication failed (401)",
+		"Workspace deactivated (402)", "Payment required (402)", "Access forbidden (403)",
+		"Account violation (403)", "Bedrock model use case not submitted (404)",
+		"OpenAI upstream account or workspace is unavailable":
+		category = strings.Clone(category)
+	case "Validation required (403)":
+		// classifyForbiddenType expects the machine-readable marker.
+		category = "Validation required (403): validation_required"
+	default:
+		category = "Upstream account authentication failed"
+	}
+	return accountErrorWithRecoverySignals(category, message)
+}
+
+func accountErrorWithRecoverySignals(category, message string) string {
+	lower := strings.ToLower(message)
+	// AccountUsageService.tryClearRecoverableAccountError, token refresh and
+	// accountGrokNeedsReauth depend on these flags, not on the original text.
+	for _, signal := range []string{"token refresh failed", "invalid_client", "missing_project_id", "unauthenticated", "spending limit", "reauthorize"} {
+		if strings.Contains(lower, signal) {
+			category += " | " + signal
+			if signal == "missing_project_id" && strings.Contains(message, "missing_project_id:") {
+				category += ":"
+			}
+		}
+	}
+	return category
+}
+
 // handleAuthError 处理认证类错误(401/403)，停止账号调度
 func (s *RateLimitService) handleAuthError(ctx context.Context, account *Account, errorMsg string) {
+	if s.protectUpstreamDetails(ctx) {
+		errorMsg = privateAccountAuthError(errorMsg)
+	}
 	s.notifyAccountSchedulingBlocked(account, time.Time{}, "auth_error")
 	if err := s.accountRepo.SetError(ctx, account.ID, errorMsg); err != nil {
 		slog.Warn("account_set_error_failed", "account_id", account.ID, "error", err)
@@ -1018,7 +1074,7 @@ func (s *RateLimitService) handle403(ctx context.Context, account *Account, upst
 			"403_cloudflare_bot_block_skips_account_penalty",
 			"account_id", account.ID,
 			"platform", account.Platform,
-			"upstream_message", upstreamMsg,
+			"upstream_message", s.retainedUpstreamDetail(ctx, upstreamMsg),
 		)
 		return false
 	}
@@ -1076,7 +1132,7 @@ func (s *RateLimitService) handleOpenAI403(ctx context.Context, account *Account
 		slog.Warn(
 			"openai_403_html_body_skips_account_penalty",
 			"account_id", account.ID,
-			"upstream_message", upstreamMsg,
+			"upstream_message", s.retainedUpstreamDetail(ctx, upstreamMsg),
 		)
 		return false
 	}
@@ -1106,6 +1162,9 @@ func (s *RateLimitService) handleOpenAI403(ctx context.Context, account *Account
 	}
 
 	until := time.Now().Add(time.Duration(openAI403CooldownMinutesDefault) * time.Minute)
+	if s.protectUpstreamDetails(ctx) {
+		msg = "Access forbidden (403)"
+	}
 	reason := fmt.Sprintf("OpenAI 403 temporary cooldown (%d/%d): %s", count, openAI403DisableThreshold, msg)
 	s.notifyAccountSchedulingBlocked(account, until, "openai_403_temp")
 	if err := s.accountRepo.SetTempUnschedulable(ctx, account.ID, until, reason); err != nil {
@@ -1233,6 +1292,9 @@ func (s *RateLimitService) handleAntigravity403(ctx context.Context, account *Ac
 
 // handleCustomErrorCode 处理自定义错误码，停止账号调度
 func (s *RateLimitService) handleCustomErrorCode(ctx context.Context, account *Account, statusCode int, errorMsg string) {
+	if s.protectUpstreamDetails(ctx) {
+		errorMsg = accountErrorWithRecoverySignals("Custom error code triggered", errorMsg)
+	}
 	msg := "Custom error code " + strconv.Itoa(statusCode) + ": " + errorMsg
 	s.notifyAccountSchedulingBlocked(account, time.Time{}, "custom_error_code")
 	if err := s.accountRepo.SetError(ctx, account.ID, msg); err != nil {
@@ -1283,7 +1345,11 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 	}
 	// 1. OpenAI 平台：优先尝试解析 x-codex-* 响应头（用于 rate_limit_exceeded）
 	if account.Platform == PlatformOpenAI {
-		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)
+		planCtx := ctx
+		if s.protectUpstreamDetails(ctx) {
+			planCtx = WithPrivacyProtection(ctx)
+		}
+		persistOpenAI429PlanType(planCtx, s.accountRepo, account, responseBody)
 		s.persistOpenAICodexSnapshot(ctx, account, headers)
 		notifyOpenAIAutoReset(account.ID)
 		if resetAt := s.calculateOpenAI429ResetTime(headers); resetAt != nil {
@@ -1372,7 +1438,11 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 	// 解析Unix时间戳
 	ts, err := strconv.ParseInt(resetTimestamp, 10, 64)
 	if err != nil {
-		slog.Warn("rate_limit_reset_parse_failed", "reset_timestamp", resetTimestamp, "error", err)
+		if s.protectUpstreamDetails(ctx) {
+			slog.Warn("rate_limit_reset_parse_failed", "account_id", account.ID, "status_code", http.StatusTooManyRequests)
+		} else {
+			slog.Warn("rate_limit_reset_parse_failed", "reset_timestamp", resetTimestamp, "error", err)
+		}
 		s.apply429FallbackRateLimit(ctx, account, "reset_parse_failed")
 		return
 	}
@@ -2024,6 +2094,21 @@ func parseOpenAIRateLimitPlanType(body []byte) string {
 	return strings.ToLower(strings.TrimSpace(planType))
 }
 
+// The upstream error object is untrusted, including its plan_type field.
+// Only sync plans from the bundled Codex catalogs and known account aliases.
+func knownOpenAI429PlanType(plan string) bool {
+	switch plan {
+	case "business", "edu", "edu_plus", "edu_pro", "education", "ent26", "enterprise",
+		"enterprise_cbp_automation", "enterprise_cbp_trial", "enterprise_cbp_usage_based",
+		"finserv", "free", "free_workspace", "go", "hc", "hc_consumption", "k12", "law",
+		"plus", "pro", "prolite", "promax", "quorum", "rosalind_academic", "sci",
+		"self_serve_business_prolite", "self_serve_business_usage_based", "team",
+		"chatgptpro", "chatgpt_pro", "chatgpt-pro", "chatgpt pro", "pro_max", "pro-max", "pro max":
+		return true
+	}
+	return false
+}
+
 func persistOpenAI429PlanType(ctx context.Context, repo AccountRepository, account *Account, body []byte) {
 	if repo == nil || account == nil || account.Platform != PlatformOpenAI {
 		return
@@ -2036,7 +2121,7 @@ func persistOpenAI429PlanType(ctx context.Context, repo AccountRepository, accou
 	}
 
 	planType := parseOpenAIRateLimitPlanType(body)
-	if planType == "" {
+	if planType == "" || (PrivacyProtectedContext(ctx) && !knownOpenAI429PlanType(planType)) {
 		return
 	}
 
@@ -2056,6 +2141,9 @@ func persistOpenAI429PlanType(ctx context.Context, repo AccountRepository, accou
 		account.Credentials = make(map[string]any, 1)
 	}
 	account.Credentials["plan_type"] = planType
+	if PrivacyProtectedContext(ctx) && !knownOpenAI429PlanType(strings.ToLower(current)) {
+		current = ""
+	}
 	slog.Info("openai_429_plan_type_synced", "account_id", account.ID, "previous_plan_type", current, "plan_type", planType)
 }
 
@@ -2390,7 +2478,7 @@ func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID i
 			return nil, err
 		}
 		if state != nil && state.UntilUnix > now {
-			return state, nil
+			return s.retainedTempUnschedState(ctx, state), nil
 		}
 	}
 
@@ -2421,6 +2509,8 @@ func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID i
 		}
 	}
 
+	// An older row may contain a raw body. Never re-publish it on a cache miss.
+	state = s.retainedTempUnschedState(ctx, state)
 	if s.tempUnschedCache != nil {
 		if err := s.tempUnschedCache.SetTempUnsched(ctx, accountID, state); err != nil {
 			slog.Warn("temp_unsched_cache_set_failed", "account_id", accountID, "error", err)
@@ -2945,6 +3035,7 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 		state.Scope = TempUnschedScopeModel
 		state.Model = modelKey
 	}
+	state = s.retainedTempUnschedState(ctx, state)
 
 	reason := ""
 	if raw, err := json.Marshal(state); err == nil {
@@ -2981,6 +3072,27 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 
 	slog.Info("account_temp_unschedulable", "account_id", account.ID, "until", until, "rule_index", ruleIndex, "rule_scope", rule.Scope, "status_code", statusCode)
 	return true
+}
+
+// Preserve status, expiry, scope and counters for retries and scheduling.
+// Never modify objects borrowed from the cache.
+func (s *RateLimitService) retainedTempUnschedState(ctx context.Context, state *TempUnschedState) *TempUnschedState {
+	if !s.protectUpstreamDetails(ctx) {
+		return state
+	}
+	safe := *state
+	switch safe.MatchedKeyword {
+	case openAIAPIKeyHealthBreakerReason, "stream_timeout", "temporary_cooldown":
+	case "":
+		safe.MatchedKeyword = "temporary_cooldown"
+	default:
+		safe.MatchedKeyword = "temp_unschedulable_rule"
+	}
+	safe.ErrorMessage = safe.MatchedKeyword
+	if safe.StatusCode > 0 {
+		safe.ErrorMessage += " (HTTP " + strconv.Itoa(safe.StatusCode) + ")"
+	}
+	return &safe
 }
 
 func truncateTempUnschedMessage(body []byte, maxBytes int) string {

@@ -38,6 +38,14 @@ func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingRe
 	return mapping.ToUsageFields(clientRequestedModel(c, fallbackModel), upstreamModel)
 }
 
+// Capture the protection flag before a detached task outlives its Gin context.
+func moderationContext(c *gin.Context, base context.Context) context.Context {
+	if service.IsPrivacyProtected(c) && !service.PrivacyProtectedContext(base) {
+		return service.WithPrivacyProtection(base)
+	}
+	return base
+}
+
 func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc *service.ContentModerationService, input service.ContentModerationCheckInput) *service.ContentModerationDecision {
 	if svc == nil || ctx == nil {
 		return nil
@@ -61,7 +69,11 @@ func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc 
 	decision, err := svc.Check(ctx, input)
 	if err != nil {
 		if reqLog != nil {
-			reqLog.Warn("content_moderation.check_failed", zap.Error(err))
+			if service.PrivacyProtectedContext(ctx) {
+				reqLog.Warn("content_moderation.check_failed")
+			} else {
+				reqLog.Warn("content_moderation.check_failed", zap.Error(err))
+			}
 		}
 		return nil
 	}
@@ -103,7 +115,9 @@ func buildContentModerationInput(c *gin.Context, apiKey *service.APIKey, subject
 	}
 	if apiKey != nil {
 		input.APIKeyID = apiKey.ID
-		input.APIKeyName = apiKey.Name
+		if !service.IsPrivacyProtected(c) {
+			input.APIKeyName = apiKey.Name
+		}
 		if apiKey.User != nil {
 			input.UserEmail = apiKey.User.Email
 		}

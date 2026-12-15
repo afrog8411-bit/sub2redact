@@ -49,7 +49,8 @@ func (s *OpenAIGatewayService) ForwardResponsesInputTokens(
 	c *gin.Context,
 	account *Account,
 	body []byte,
-) error {
+) (returnedErr error) {
+	defer protectOpenAIForwardError(c, &returnedErr)
 	if account == nil {
 		writeOpenAIResponsesInputTokensError(c, http.StatusServiceUnavailable, "api_error", "No available OpenAI accounts")
 		return fmt.Errorf("responses input_tokens: missing account")
@@ -258,7 +259,8 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 	account *Account,
 	body []byte,
 	defaultMappedModel string,
-) error {
+) (returnedErr error) {
+	defer protectOpenAIForwardError(c, &returnedErr)
 	if account == nil {
 		writeAnthropicCountTokensError(c, http.StatusServiceUnavailable, "api_error", "No available OpenAI accounts")
 		return fmt.Errorf("count_tokens: missing account")
@@ -359,7 +361,7 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 		}
 
 		upstreamDetail := ""
-		if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+		if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 			maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 			if maxBytes <= 0 {
 				maxBytes = 2048
@@ -521,7 +523,7 @@ func writeOpenAIOAuthInputTokensFallback(c *gin.Context, account *Account, prepa
 			zap.Int("upstream_status", statusCode),
 			zap.Int("estimated_input_tokens", estimated),
 			zap.String("upstream_model", prepared.UpstreamModel),
-			zap.Error(err),
+			openAIUpstreamLogField(c, zap.Error(err)),
 		)
 	}
 

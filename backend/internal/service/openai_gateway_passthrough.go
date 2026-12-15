@@ -334,7 +334,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			streamWarnLogger := logger.FromContext(ctx).With(
 				zap.String("component", "service.openai_gateway"),
 				zap.Int64("account_id", account.ID),
-				zap.Strings("timeout_headers", timeoutHeaders),
+				openAIUpstreamLogField(c, zap.Strings("timeout_headers", timeoutHeaders)),
 			)
 			if s.isOpenAIPassthroughTimeoutHeadersAllowed() {
 				streamWarnLogger.Warn("OpenAI passthrough 透传请求包含超时相关请求头，且当前配置为放行，可能导致上游提前断流")
@@ -400,7 +400,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
 			} else if changed && rejectedFieldRetryState.Allow(retryBody) {
 				body = retryBody
-				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying passthrough request after %s (account: %s)", reason, account.Name)
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying passthrough request after %s (account: %s)", openAIUpstreamLogValue(c, reason), account.Name)
 				continue
 			}
 			if !agentTaskRecoveryTried && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, probeBody) {
@@ -424,7 +424,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				logger.LegacyPrintf(
 					"service.openai_gateway",
 					"[OpenAI passthrough] Retrying explicit compact request once with fallback model (account: %s, from: %s, to: %s, upstream_code: %s)",
-					account.Name, fromModel, fallbackModel, extractUpstreamErrorCode(probeBody),
+					account.Name, fromModel, fallbackModel, openAIUpstreamLogValue(c, extractUpstreamErrorCode(probeBody)),
 				)
 				continue
 			}
@@ -1042,7 +1042,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -1106,7 +1106,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -1152,7 +1152,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 		"upstream_error",
 		"Upstream request failed",
 	); matched {
-		if rule != nil && rule.PassthroughBody {
+		if IsPrivacyProtected(c) {
+			writeOpenAIPassthroughErrorEnvelope(c, status, resp.Header, "Upstream request failed")
+		} else if rule != nil && rule.PassthroughBody {
 			writeOpenAIPassthroughStructuredErrorEnvelope(
 				c, status, resp.Header, body, account, errType, errMsg, "Upstream request failed",
 			)
@@ -1174,7 +1176,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	// （shouldFailoverOpenAIPassthroughResponse 已保证不切号），客户端需要其
 	// error.code/param/message 做明确处理（如丢弃失效加密思考块或触发自动压缩）；
 	// 在净化信封内仅保留标准字段并脱敏，不暴露上游额外字段与敏感头。
-	if isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, body) {
+	if IsPrivacyProtected(c) {
+		writeSanitizedOpenAIPassthroughError(c, resp.StatusCode, resp.Header)
+	} else if isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, body) {
 		writeOpenAIPassthroughStructuredErrorEnvelope(
 			c,
 			resp.StatusCode,
@@ -1879,6 +1883,12 @@ type OpenAIStreamFailedFrame struct {
 // frame that triggered an exhausted failover, matching it the way
 // applyOpenAIStreamFailedErrorPassthroughRule does for an in-band frame.
 func ApplyOpenAIStreamFailedFrameRule(c *gin.Context, failoverErr *UpstreamFailoverError) (status int, errType string, errMsg string, matched bool) {
+	if failoverErr != nil && failoverErr.protectedRule != nil {
+		if status, ok := failoverErr.protectedRule.stream.apply(c); ok {
+			return status, "upstream_error", "Upstream request failed", true
+		}
+		return 0, "", "", false
+	}
 	if failoverErr == nil || failoverErr.StreamFailedFrame == nil {
 		return 0, "", "", false
 	}
@@ -1890,7 +1900,7 @@ func ApplyOpenAIStreamFailedFrameRule(c *gin.Context, failoverErr *UpstreamFailo
 	if errMsg == "" {
 		errMsg = frame.Message
 	}
-	return status, errType, errMsg, true
+	return status, errType, gatewayClientErrorMessage(c, errMsg), true
 }
 
 func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool {
@@ -2056,7 +2066,7 @@ func (s *OpenAIGatewayService) recordOpenAIStreamUpstreamError(
 	}
 	statusCode := openAIStreamFailureStatus(payload, message)
 	detail := ""
-	if len(payload) > 0 && s != nil && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if len(payload) > 0 && s != nil && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -2433,7 +2443,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				(eventType == "error" || eventType == "response.failed") &&
 				openAIStreamClientOutputStarted(c, clientOutputStarted) &&
 				isOpenAIUpstreamCapacityShedEvent(dataBytes) {
-				logOpenAICapacityFailoverSuppressed(ctx, account, "passthrough_sse", upstreamRequestID, eventType)
+				logOpenAICapacityFailoverSuppressed(ctx, account, "passthrough_sse", openAIUpstreamLogValue(c, upstreamRequestID), openAIUpstreamLogValue(c, eventType))
 				capacityFailoverSuppressedLogged = true
 			}
 			cyberHit := false
@@ -2623,7 +2633,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", err)
 		}
 		if errors.Is(err, bufio.ErrTooLong) {
-			logger.LegacyPrintf("service.openai_gateway", "[OpenAI passthrough] SSE line too long: account=%d max_size=%d error=%v", account.ID, maxLineSize, err)
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI passthrough] SSE line too long: account=%d max_size=%d error=%v", account.ID, maxLineSize, openAIUpstreamLogError(c, err))
 			return resultWithUsage(), err
 		}
 		if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
@@ -2637,12 +2647,12 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		if clientDisconnected {
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete after disconnect: %w", err)
 		}
-		s.recordOpenAIProxyStreamDisconnect(account, err, upstreamRequestID)
+		s.recordOpenAIProxyStreamDisconnect(account, openAIUpstreamLogError(c, err), openAIUpstreamLogValue(c, upstreamRequestID))
 		logger.LegacyPrintf("service.openai_gateway",
 			"[OpenAI passthrough] 流读取异常中断: account=%d request_id=%s err=%v",
 			account.ID,
-			upstreamRequestID,
-			err,
+			openAIUpstreamLogValue(c, upstreamRequestID),
+			openAIUpstreamLogError(c, err),
 		)
 		return resultWithUsage(), fmt.Errorf("stream read error: %w", err)
 	}
@@ -2653,13 +2663,13 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		logger.FromContext(ctx).With(
 			zap.String("component", "service.openai_gateway"),
 			zap.Int64("account_id", account.ID),
-			zap.String("upstream_request_id", upstreamRequestID),
+			openAIUpstreamLogField(c, zap.String("upstream_request_id", upstreamRequestID)),
 		).Info("OpenAI passthrough 上游流在未收到 [DONE] 时结束，疑似断流")
 		if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
 			return resultWithUsage(),
 				s.newOpenAIStreamFailoverError(c, account, true, upstreamRequestID, nil, "OpenAI stream ended before a terminal event")
 		}
-		s.recordOpenAIProxyStreamDisconnect(account, errors.New("stream ended before terminal event"), upstreamRequestID)
+		s.recordOpenAIProxyStreamDisconnect(account, errors.New("stream ended before terminal event"), openAIUpstreamLogValue(c, upstreamRequestID))
 		return resultWithUsage(), errors.New("stream usage incomplete: missing terminal event")
 	}
 	if (sawDone || sawTerminalEvent) && !sawFailedEvent {

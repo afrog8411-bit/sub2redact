@@ -19,6 +19,7 @@ type pendingAccountModeration struct {
 	svc            *service.ContentModerationService
 	reqLog         *zap.Logger
 	input          service.ContentModerationCheckInput
+	protected      bool
 	checkedNonExcl bool
 	cachedDecision *securityaudit.Decision
 }
@@ -66,9 +67,10 @@ func deferAccountModerationIfNeeded(
 	// 复制切片以防止调用方（如异步生图提交阶段）清空外层缓冲引用。
 	clonedInput.Body = append([]byte(nil), input.Body...)
 	c.Set(pendingAccountModerationContextKey, &pendingAccountModeration{
-		svc:    svc,
-		reqLog: reqLog,
-		input:  clonedInput,
+		svc:       svc,
+		reqLog:    reqLog,
+		input:     clonedInput,
+		protected: service.IsPrivacyProtected(c),
 	})
 	return true
 }
@@ -104,7 +106,7 @@ func resetWSRetryAccountModeration(
 	if deferAccountModerationIfNeeded(c, reqLog, svc, input) {
 		return nil
 	}
-	legacyDecision := runContentModerationWithInput(c.Request.Context(), reqLog, svc, input)
+	legacyDecision := runContentModerationWithInput(moderationContext(c, c.Request.Context()), reqLog, svc, input)
 	if legacyDecision == nil || !legacyDecision.Blocked {
 		return nil
 	}
@@ -139,7 +141,10 @@ func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityau
 		return nil
 	}
 
-	ctx := c.Request.Context()
+	ctx := moderationContext(c, c.Request.Context())
+	if pending.protected && !service.PrivacyProtectedContext(ctx) {
+		ctx = service.WithPrivacyProtection(ctx)
+	}
 	// 选定账户命中内存排除集：全局最优先直接忽略（O(1) 内存查找，0 数据库/Redis 查询）。
 	if pending.svc.IsAccountExcluded(ctx, accountID) {
 		return nil

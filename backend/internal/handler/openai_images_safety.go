@@ -20,27 +20,33 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 	// 在 gin.Context 回收前把需要的值拍成标量。
 	// request_id 取 context 中网关自己的 ID（与运维错误日志、转发前审核日志同源）：
 	// 响应头里的 X-Request-Id 属于可透传头，可能已被上游的 x-request-id 覆盖。
+	background := moderationContext(c, context.Background())
+	protected := service.PrivacyProtectedContext(background)
 	requestID := ""
 	if c.Request != nil {
 		requestID = contentModerationRequestID(c.Request.Context())
 	}
-	if requestID == "" {
+	if requestID == "" && !protected {
 		requestID = c.Writer.Header().Get("X-Request-Id")
 	}
 	in := service.ImageSafetyRecordInput{
-		RequestID:         requestID,
-		Endpoint:          GetInboundEndpoint(c),
-		Model:             model,
-		Prompt:            prompt,
-		UpstreamStatus:    upErr.StatusCode,
-		UpstreamType:      upErr.ErrorType,
-		UpstreamCode:      upErr.Code,
-		UpstreamMessage:   upErr.Message,
-		UpstreamRequestID: upErr.UpstreamRequestID,
+		RequestID:      requestID,
+		Endpoint:       GetInboundEndpoint(c),
+		Model:          model,
+		UpstreamStatus: upErr.StatusCode,
+	}
+	if !protected {
+		in.Prompt = prompt
+		in.UpstreamType = upErr.ErrorType
+		in.UpstreamCode = upErr.Code
+		in.UpstreamMessage = upErr.Message
+		in.UpstreamRequestID = upErr.UpstreamRequestID
 	}
 	if apiKey != nil {
 		in.APIKeyID = apiKey.ID
-		in.APIKeyName = apiKey.Name
+		if !protected {
+			in.APIKeyName = apiKey.Name
+		}
 		in.GroupID = apiKey.GroupID
 		if apiKey.User != nil {
 			in.UserID = apiKey.User.ID
@@ -54,7 +60,7 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 		in.Provider = account.Platform
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), imageSafetyRecordTimeout)
+		ctx, cancel := context.WithTimeout(background, imageSafetyRecordTimeout)
 		defer cancel()
 		cmSvc.RecordImageSafetyEvent(ctx, in)
 	}()

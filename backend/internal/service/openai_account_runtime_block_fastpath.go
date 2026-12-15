@@ -122,7 +122,7 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	defer cancel()
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAIHTTPUpstreamAccessStateError(statusCode, "", responseBody) {
 		message := "OpenAI upstream account or workspace is unavailable"
-		if upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(responseBody)); upstreamMsg != "" {
+		if upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(responseBody)); !PrivacyProtectedContext(ctx) && upstreamMsg != "" {
 			message = upstreamMsg
 		}
 		if s != nil && s.rateLimitService != nil {

@@ -1,9 +1,35 @@
 package service
 
 import (
+	"context"
 	"regexp"
+	"slices"
 	"strings"
 )
+
+func moderationDiagnostic(ctx context.Context, detail any) any {
+	if PrivacyProtectedContext(ctx) {
+		return "[redacted]"
+	}
+	return detail
+}
+
+// Only the configured categories participate in threshold evaluation.
+// Unknown upstream labels and model names can contain arbitrary output text.
+// This runs before sharing the result with other waiting checks.
+func protectModerationResult(result *moderationAPIResult, cfg *ContentModerationConfig) {
+	if result == nil {
+		return
+	}
+	if result.EngineMeta != nil && result.EngineMeta.Model != cfg.Model {
+		result.EngineMeta.Model = ""
+	}
+	for category := range result.CategoryScores {
+		if !slices.Contains(contentModerationCategoryOrder, category) {
+			delete(result.CategoryScores, category)
+		}
+	}
+}
 
 var contentModerationSecretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>，。；、]+`),

@@ -82,7 +82,7 @@ func (s *RateLimitService) handleCNProviderQuotaExhausted403(
 	// upstreamMsg 由调用方（HandleUpstreamError）从同一响应体提取，此处直接复用；
 	// 为空时仅存前缀，保证 reason 稳定可检索。
 	reason := cnQuotaExhaustedReasonPrefix
-	if msg := strings.TrimSpace(upstreamMsg); msg != "" {
+	if msg := strings.TrimSpace(s.retainedUpstreamDetail(ctx, upstreamMsg)); msg != "" {
 		reason += ": " + msg
 	}
 	until := time.Now().Add(time.Duration(openAI403CooldownMinutesDefault) * time.Minute)
@@ -213,7 +213,7 @@ func (s *RateLimitService) handleCNProviderInsufficientBalance(
 	account *Account,
 	upstreamMsg string,
 ) {
-	msg := cnBalanceLowReason(upstreamMsg)
+	msg := cnBalanceLowReason(s.retainedUpstreamDetail(ctx, upstreamMsg))
 
 	if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
 		cnExtraKey(account.Platform, cnBalanceExtraSuffixLow): true,

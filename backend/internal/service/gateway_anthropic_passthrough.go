@@ -181,8 +181,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-			logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] Upstream error (retry exhausted, failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-				account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+			logGatewayUpstreamFailure(c, account, resp, respBody, "[Anthropic Passthrough] Upstream error (retry exhausted, failover)")
 
 			s.handleRetryExhaustedSideEffects(ctx, resp, account, input.RequestModel)
 			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
@@ -217,8 +216,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-		logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] Upstream error (failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-			account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+		logGatewayUpstreamFailure(c, account, resp, respBody, "[Anthropic Passthrough] Upstream error (failover)")
 
 		s.handleFailoverSideEffects(ctx, resp, account, input.RequestModel)
 		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
@@ -533,6 +531,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if sawTerminalEvent {
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 				}
@@ -794,15 +793,17 @@ func invalidNonStreamingJSONFailoverError(
 		retryableOnSameAccount = account.IsPoolMode() && account.IsPoolModeRetryableStatus(statusCode)
 	}
 
-	logger.LegacyPrintf(
-		"service.gateway",
-		"Account %d(%s): upstream returned non-JSON 2xx response, attempting failover: status=%d request_id=%s error=%v",
-		accountID,
-		accountName,
-		resp.StatusCode,
-		resp.Header.Get("x-request-id"),
-		parseErr,
-	)
+	if !PrivacyProtectedContext(ctx) {
+		logger.LegacyPrintf(
+			"service.gateway",
+			"Account %d(%s): upstream returned non-JSON 2xx response, attempting failover: status=%d request_id=%s error=%v",
+			accountID,
+			accountName,
+			resp.StatusCode,
+			resp.Header.Get("x-request-id"),
+			parseErr,
+		)
+	}
 
 	if rateLimitService != nil && account != nil {
 		if len(requestedModel) > 0 {
@@ -832,7 +833,7 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, anthropicTooLargeError)
 	if err != nil {
-		return nil, err
+		return nil, gatewayReportedError(IsPrivacyProtected(c), err)
 	}
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
