@@ -380,6 +380,9 @@ func RegisterGatewayRoutes(
 	gemini.Use(opsErrorLogger)
 	gemini.Use(endpointNorm)
 	gemini.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
+	if cfg.Gateway.ChatPrivacyPilot {
+		gemini.Use(protect)
+	}
 	gemini.Use(groupModelAllowlist)
 	gemini.Use(rejectConflictingFields)
 	gemini.Use(compositeGeminiTarget)
@@ -555,6 +558,9 @@ func RegisterGatewayRoutes(
 	antigravityV1Beta.Use(endpointNorm)
 	antigravityV1Beta.Use(middleware.ForcePlatform(service.PlatformAntigravity))
 	antigravityV1Beta.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
+	if cfg.Gateway.ChatPrivacyPilot {
+		antigravityV1Beta.Use(protect)
+	}
 	antigravityV1Beta.Use(groupModelAllowlist)
 	antigravityV1Beta.Use(rejectConflictingFields)
 	antigravityV1Beta.Use(requireGroupGoogle)

@@ -52,7 +52,7 @@ func TestPrivacyRouteOrder(t *testing.T) {
 func TestPrivacyRejectsOtherGatewayProtocols(t *testing.T) {
 	expectPrivacyPolicies(t, 5)
 	router := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "only-allowed"), true)
-	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/messages/count_tokens", "/responses", "/backend-api/codex/responses", "/v1beta/models/text:generateContent", "/antigravity/v1/messages"} {
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/messages/count_tokens", "/responses", "/backend-api/codex/responses", "/v1beta/models/text:unsupported", "/antigravity/v1/messages"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"forbidden"}`))
 		req.Header.Set("Content-Type", "application/json")
 		out := httptest.NewRecorder()
@@ -74,5 +74,22 @@ func TestPrivacyNativeRoutes(t *testing.T) {
 		out := httptest.NewRecorder()
 		r.ServeHTTP(out, req)
 		require.Equal(t, 404, out.Code, path)
+	}
+}
+
+func TestPrivacyGeminiAuthentication(t *testing.T) {
+	router := newGatewayWithPrivacy(allowlistGroup(service.PlatformGemini, true, "allowed"), true)
+	for _, prefix := range []string{"/v1beta/models", "/antigravity/v1beta/models"} {
+		for _, action := range []string{"", "/allowed", "/allowed:generateContent", "/allowed:streamGenerateContent", "/allowed:countTokens"} {
+			method := "GET"
+			if strings.Contains(action, ":") {
+				method = "POST"
+			}
+			req := httptest.NewRequest(method, prefix+action, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, req)
+			require.Equal(t, 401, out.Code, prefix+action)
+		}
 	}
 }

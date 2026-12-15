@@ -1,0 +1,26 @@
+{
+  "environment": "isolated_synthetic",
+  "routes": [
+    "images/generations",
+    "images/edits",
+    "gemini generateContent"
+  ],
+  "versions": {
+    "upstream": {
+      "sha256": "bb4de50337c5bda69b240c710aecad3911d29c38db7ee332554de4221ebd69b6",
+      "successful": 3,
+      "raw_email_visible": true,
+      "blocked": 0,
+      "reconciled": true
+    },
+    "candidate": {
+      "sha256": "9982eee4eb697a6dd5b183204f59dc0e2a525d2dfc6134b1c0806553ec89548a",
+      "successful": 3,
+      "raw_email_visible": false,
+      "blocked": 3,
+      "reconciled": true
+    }
+  },
+  "total_usage_rows": 6,
+  "dedicated_image_usage_rows": 2
+}

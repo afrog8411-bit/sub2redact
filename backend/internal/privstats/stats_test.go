@@ -26,6 +26,17 @@ func TestPrivacyStatsRetentionAndFlush(t *testing.T) {
 	require.NoError(t, m.ExpectationsWereMet())
 }
 
+func TestPrivacyStatsMediaProtocols(t *testing.T) {
+	r := &recorder{queue: make(chan sample, 2)}
+	active.Store(r)
+	defer active.Store(nil)
+	for _, protocol := range []string{"images", "gemini"} {
+		Record(1, protocol, "masked", 1, time.Millisecond)
+		require.Len(t, r.queue, 1)
+		require.Equal(t, protocol, (<-r.queue).Protocol)
+	}
+}
+
 func TestPrivacyStatsBoundedQueue(t *testing.T) {
 	r := &recorder{queue: make(chan sample, 1)}
 	active.Store(r)

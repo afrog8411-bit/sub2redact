@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,11 +25,49 @@ type chatState struct {
 	exchange *privacy.Exchange
 }
 
+var googleModelAction = regexp.MustCompile(`^/([a-zA-Z0-9][a-zA-Z0-9._-]{0,159}):(generateContent|streamGenerateContent|countTokens)$`)
+
+// Only retain streaming negotiation after Google authentication. Drop query
+// credentials instead of propagating them in retry URLs.
+func googleQuery(c *gin.Context) bool {
+	req := c.Request
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return false
+	}
+	for name, values := range q {
+		if len(values) != 1 || values[0] == "" {
+			return false
+		}
+		switch name {
+		case "key":
+			q.Del(name)
+		case "alt":
+			if values[0] != "json" && (values[0] != "sse" || !strings.HasSuffix(c.Param("modelAction"), ":streamGenerateContent")) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	req.URL.RawQuery = q.Encode()
+	req.RequestURI = req.URL.RequestURI()
+	return true
+}
+
 func privacyProtocol(c *gin.Context) string {
 	if c.Request.Method != http.MethodPost {
 		return ""
 	}
 	switch c.FullPath() {
+	case "/v1/images/generations", "/images/generations":
+		return "image_generation"
+	case "/v1/images/edits", "/images/edits":
+		return "image_edit"
+	case "/v1beta/models/*modelAction", "/antigravity/v1beta/models/*modelAction":
+		if c.Request.URL.RawPath == "" && googleModelAction.MatchString(c.Param("modelAction")) {
+			return "gemini"
+		}
 	case "/v1/chat/completions", "/chat/completions":
 		return "chat"
 	case "/v1/responses", "/responses", "/backend-api/codex/responses":
@@ -56,7 +96,7 @@ func PrivacyResponse() gin.HandlerFunc {
 		if privacyProtocol(c) == "" {
 			if c.Request.Method == http.MethodGet {
 				switch c.FullPath() {
-				case "/v1/responses", "/responses", "/backend-api/codex/responses", "/backend-api/codex/models", "/models", "/v1/models", "/v1/usage", "/v1/sub2api/billing":
+				case "/v1beta/models", "/v1beta/models/:model", "/antigravity/v1beta/models", "/antigravity/v1beta/models/:model", "/v1/responses", "/responses", "/backend-api/codex/responses", "/backend-api/codex/models", "/models", "/v1/models", "/v1/usage", "/v1/sub2api/billing":
 					return
 				}
 			}
@@ -123,7 +163,14 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			return
 		}
 		beta := family == "messages" && req.URL.RawQuery == "beta=true"
-		if c.ContentType() != "application/json" || (req.URL.RawQuery != "" && !beta) || len(req.Header.Values("Content-Encoding")) > 1 {
+		contentType := req.Header.Get("Content-Type")
+		isImage := family == "images"
+		validType := c.ContentType() == "application/json" || (isImage && c.ContentType() == "multipart/form-data")
+		validQuery := req.URL.RawQuery == "" || beta
+		if protocol == "gemini" {
+			validQuery = googleQuery(c) && engine.ClientHeaderAllowed(req.Context(), userID, strings.SplitN(c.Param("modelAction"), ":", 2)[0])
+		}
+		if !validType || !validQuery || len(req.Header.Values("Content-Encoding")) > 1 {
 			reject(422, "privacy_unsupported")
 			return
 		}
@@ -131,30 +178,35 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			reject(403, "privacy_blocked")
 			return
 		}
-		if req.ContentLength > privacy.MaxChatBytes {
+		limit := int64(privacy.MaxChatBytes)
+		// Keep the small overflow probe for unknown-length and compressed text.
+		if isImage || (req.ContentLength > limit && req.Header.Get("Content-Encoding") == "") {
+			limit = privacy.MaxMediaBytes
+		}
+		if req.ContentLength > limit || (req.ContentLength > privacy.MaxChatBytes && !httputil.BodyFitsMemoryLimit(req.Context(), req.ContentLength)) {
 			reject(413, "privacy_too_large")
 			return
 		}
-		raw, err := httputil.ReadRequestBodyWithLimits(req, privacy.MaxChatBytes, privacy.MaxChatBytes)
+		raw, err := httputil.ReadRequestBodyWithLimits(req, limit, limit)
 		if err != nil {
 			if !RejectRequestBodyReadError(c, "privacy", err) {
 				AbortWithRequestBodyReadFailure(c, "privacy", err)
 			}
 			return
 		}
-		if len(raw) > privacy.MaxChatBytes {
+		if int64(len(raw)) > limit {
 			reject(413, "privacy_too_large")
 			return
 		}
-		if RejectRequestBodyMemoryOverload(c, httputil.ReserveRequestBodyMemory(req.Context(), privacy.MaxChatBytes)) {
+		if RejectRequestBodyMemoryOverload(c, httputil.ReserveRequestBodyMemory(req.Context(), limit)) {
 			return
 		}
 		var x *privacy.Exchange
-		if resolve == nil {
-			x, err = engine.PrepareContext(req.Context(), protocol, raw, userID, keyID)
-		} else {
+		mode, version := "standard", int64(0)
+		if resolve != nil {
+			var resolveErr error
 			ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
-			mode, version, resolveErr := resolve(ctx, userID, keyID)
+			mode, version, resolveErr = resolve(ctx, userID, keyID)
 			// Check before cancel: a resolver may return a stale success after its deadline.
 			deadline, _ := ctx.Deadline()
 			expired := ctx.Err() != nil || !time.Now().Before(deadline)
@@ -163,6 +215,19 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 				reject(503, "privacy_unavailable")
 				return
 			}
+		}
+		if isImage {
+			var ct string
+			_, ct, x, err = engine.PrepareImageContext(req.Context(), raw, contentType, protocol, userID, keyID, mode, version)
+			if err == nil {
+				req.Header.Set("Content-Type", ct)
+				req.Form = nil
+				req.PostForm = nil
+				req.MultipartForm = nil
+			}
+		} else if resolve == nil {
+			x, err = engine.PrepareContext(req.Context(), protocol, raw, userID, keyID)
+		} else {
 			x, err = engine.PreparePolicyContext(req.Context(), protocol, raw, userID, keyID, mode, version)
 		}
 		if errors.Is(err, privacy.ErrUnavailable) {
@@ -197,13 +262,17 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 		}
 		state.exchange = x
 		// Counting returns usage only. Never restore an echoed marker as text.
-		if protocol == "count_tokens" || protocol == "input_tokens" {
+		if protocol == "count_tokens" || protocol == "input_tokens" || (protocol == "gemini" && strings.HasSuffix(c.Param("modelAction"), ":countTokens")) {
 			state.writer.Bind(&privacy.Exchange{Protocol: protocol})
 		} else {
 			state.writer.Bind(x)
 		}
 		sanitized := x.Body
-		httputil.ReleaseRequestBodyMemory(req.Context(), int64(privacy.MaxChatBytes-len(sanitized)))
+		if delta := limit - int64(len(sanitized)); delta >= 0 {
+			httputil.ReleaseRequestBodyMemory(req.Context(), delta)
+		} else if RejectRequestBodyMemoryOverload(c, httputil.ReserveRequestBodyMemory(req.Context(), -delta)) {
+			return
+		}
 		requestmodel.ResetRequestBody(req, sanitized)
 		req.GetBody = func() (io.ReadCloser, error) { return httputil.NewPrereadBody(sanitized), nil }
 		req.TransferEncoding = nil

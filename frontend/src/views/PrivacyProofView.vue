@@ -15,11 +15,12 @@
         <section aria-labelledby="privacy-promise" class="space-y-3 leading-relaxed text-slate-300">
           <h2 id="privacy-promise" class="text-xl font-semibold text-slate-100">站长的隐私承诺</h2>
           <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容。本页无法独立核验运营者是否履行承诺。</p>
-          <p>按公开源码的设计，此版本为所有用户默认开启 Chat、Responses 和 Messages 的服务端文本脱敏。命中的内容会被替换或拦截，未识别的内容可能发往模型供应商。图片、附件和未支持的请求会被拒绝。</p>
+          <p>按公开源码的设计，此版本为所有用户默认开启 Chat、Responses、Messages、Images 和 Gemini 的服务端文本脱敏。命中的内容会被替换或拦截，未识别的内容可能发往模型供应商。</p>
+          <p>支持内联图片和纯文本附件。服务器会对已适配的图片接口提示词和纯文本附件脱敏，移除图片元数据。模型供应商仍能看到图片像素，包括图中文字。本站不做文字识别（OCR）。不支持的请求会被拒绝。</p>
         </section>
         <section aria-labelledby="privacy-limits" class="space-y-3 rounded-xl border border-slate-700 p-5 text-sm leading-relaxed text-slate-300">
           <h2 id="privacy-limits" class="text-lg font-semibold text-slate-100">使用须知与风险提示</h2>
-          <p>自动脱敏无法保证 100% 识别和拦截，也可能误删或替换正常内容。请在发送前检查对话、代码、日志和工具输出，移除密码、真实密钥、客户资料及其他机密信息。执行模型生成的命令前，请核对参数。</p>
+          <p>自动脱敏无法保证 100% 识别和拦截，也可能误删或替换正常内容。执行模型生成的命令前，请核对参数。</p>
           <p>脱敏会用短标记替换识别出的文字。替换后，即使看起来是同一段对话，模型供应商也可能无法复用之前的提示词缓存。缓存命中率、Token 用量和费用都可能变化，请留意用量记录。</p>
         </section>
         <section aria-labelledby="local-privacy" class="rounded-xl border border-teal-300/20 bg-teal-300/5 p-5 lg:col-start-1 lg:row-start-3">

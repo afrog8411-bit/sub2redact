@@ -40,6 +40,18 @@ type Writer struct {
 
 const maxReply = 8 << 20
 
+// A 20 MiB image can appear twice in one frame (base64 and a data URL).
+// Keep expansion of restored text separately bounded by maxReply.
+func (w *Writer) replyLimit() int {
+	if w.x != nil {
+		switch w.x.Protocol {
+		case "image_generation", "image_edit", "gemini":
+			return 64 << 20
+		}
+	}
+	return maxReply
+}
+
 var (
 	errReplyEncoding = errors.New("unsupported privacy response encoding")
 	errReplyInvalid  = errors.New("invalid privacy response")
@@ -116,7 +128,7 @@ func (w *Writer) Write(p []byte) (int, error) {
 			w.err = errReplyInvalid
 			return 0, w.err
 		}
-		if n > maxReply-len(w.buf) {
+		if n > w.replyLimit()-len(w.buf) {
 			w.err = errReplyLimit
 			return 0, w.err
 		}
@@ -154,7 +166,7 @@ func (w *Writer) Write(p []byte) (int, error) {
 	}
 	w.stream = true
 	for len(p) > 0 {
-		size := min(len(p), maxReply-len(w.buf))
+		size := min(len(p), w.replyLimit()-len(w.buf))
 		if size == 0 {
 			w.err = errReplyLimit
 			return 0, w.err
@@ -328,8 +340,8 @@ func (w *Writer) fitsReply(s string, limit int) bool {
 }
 
 // Marshal in bounded chunks: JSON escaping can expand each byte sixfold.
-func appendReplyString(out *bytes.Buffer, s string) error {
-	if out.Len() > maxReply-2 {
+func appendReplyString(out *bytes.Buffer, s string, limit int) error {
+	if out.Len() > limit-2 {
 		return errReplyLimit
 	}
 	out.WriteByte('"')
@@ -342,7 +354,7 @@ func appendReplyString(out *bytes.Buffer, s string) error {
 			return errReplyInvalid
 		}
 		part, _ := json.Marshal(s[:n])
-		if len(part)-2 > maxReply-out.Len()-1 {
+		if len(part)-2 > limit-out.Len()-1 {
 			return errReplyLimit
 		}
 		out.Write(part[1 : len(part)-1])
@@ -356,6 +368,10 @@ func appendReplyString(out *bytes.Buffer, s string) error {
 // Check only fields involved in deciding what may be restored. This keeps
 // the set bounded even if the upstream includes extensive custom metadata.
 func restorableObject(obj gjson.Result) bool {
+	return restorableRole(obj, "assistant")
+}
+
+func restorableRole(obj gjson.Result, role string) bool {
 	if !obj.IsObject() {
 		return false
 	}
@@ -366,7 +382,7 @@ func restorableObject(obj gjson.Result) bool {
 		case "type":
 			ok = value.Str != "error" && value.Str != "response.failed"
 		case "role":
-			ok = value.Str == "assistant"
+			ok = value.Str == role
 		case "error":
 			ok = value.Type == gjson.Null
 		case "status":
@@ -374,7 +390,8 @@ func restorableObject(obj gjson.Result) bool {
 		case "finish_reason":
 			ok = value.Str != "error"
 		case "choices", "message", "content", "delta", "text", "index", "content_block",
-			"response", "output", "item", "part", "output_text", "output_index", "content_index":
+			"response", "output", "item", "part", "output_text", "output_index", "content_index",
+			"data", "revised_prompt", "candidates", "parts", "finishReason", "thought":
 		default:
 			return true
 		}
@@ -420,7 +437,7 @@ func (w *Writer) drain(line []byte, sse bool) error {
 	} else if w.x.Active() {
 		if restorableObject(root) && (event == "" || event == "message" || event == root.Get("type").Str) {
 			var out bytes.Buffer
-			pos := 0
+			pos, remaining := 0, maxReply
 			w.visibleText(root, sse, func(text gjson.Result, index int64, fragment, final bool) bool {
 				if text.Type != gjson.String {
 					return true
@@ -438,7 +455,8 @@ func (w *Writer) drain(line []byte, sse bool) error {
 					w.err = errReplyInvalid
 					return false
 				}
-				budget := maxReply - out.Len() - (start - pos) - 2
+				limit := min(w.replyLimit(), out.Len()+(start-pos)+remaining)
+				budget := limit - out.Len() - (start - pos) - 2
 				if w.x.jsonOutput {
 					s, w.err = w.restoreJSONText(s, index, fragment, final, budget)
 					if w.err != nil {
@@ -455,10 +473,12 @@ func (w *Writer) drain(line []byte, sse bool) error {
 					return true
 				}
 				out.Write(line[pos:start])
-				if w.err = appendReplyString(&out, s); w.err != nil {
+				before := out.Len()
+				if w.err = appendReplyString(&out, s, limit); w.err != nil {
 					return false
 				}
-				if fragment && w.tails[index] != "" && (w.x.Protocol == "messages" || w.x.Protocol == "responses") {
+				remaining -= out.Len() - before
+				if fragment && w.tails[index] != "" && (w.x.Protocol == "messages" || w.x.Protocol == "responses" || w.x.Protocol == "gemini") {
 					if w.offsets == nil {
 						w.offsets = make(map[int64]int)
 					}
@@ -471,7 +491,7 @@ func (w *Writer) drain(line []byte, sse bool) error {
 				return w.err
 			}
 			if pos > 0 {
-				if len(line)-pos > maxReply-out.Len() {
+				if len(line)-pos > w.replyLimit()-out.Len() {
 					return errReplyLimit
 				}
 				out.Write(line[pos:])
@@ -487,12 +507,21 @@ func (w *Writer) drain(line []byte, sse bool) error {
 
 func (w *Writer) emit(line []byte) error {
 	if len(w.offsets) > 0 {
-		if len(w.pending)+len(line) > maxReply {
+		if len(w.pending)+len(line) > w.replyLimit() {
 			w.err = errReplyLimit
 			return w.err
 		}
 		w.pending = append(w.pending, line...)
 		return nil
+	}
+	// A Gemini finish or non-text part can close a marker in the very
+	// frame that opened it. Its insertion point is then inside line.
+	for offset := range w.literals {
+		if offset > len(w.pending) {
+			w.pending = append(w.pending, line...)
+			line = nil
+			break
+		}
 	}
 	if len(w.pending) > 0 {
 		offsets := make([]int, 0, len(w.literals))
@@ -570,6 +599,20 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 	}
 	typ := root.Get("type").Str
 	switch w.x.Protocol {
+	case "image_generation", "image_edit":
+		if sse {
+			if typ == w.x.Protocol+".completed" {
+				plain(root.Get("revised_prompt"))
+			}
+			return
+		}
+		if data := root.Get("data"); data.IsArray() {
+			data.ForEach(func(_, item gjson.Result) bool {
+				return !restorableObject(item) || plain(item.Get("revised_prompt"))
+			})
+		}
+	case "gemini":
+		w.geminiVisibleText(root, sse, visit)
 	case "responses":
 		if !sse {
 			response(root)
@@ -681,4 +724,68 @@ func (w *Writer) partial(index int64, s string, final bool) string {
 		}
 	}
 	return s
+}
+
+// Gemini streams can interleave candidates. Keep a split marker only across
+// adjacent visible text, never across a tool call, thought or binary part.
+func (w *Writer) geminiVisibleText(root gjson.Result, sse bool, visit func(gjson.Result, int64, bool, bool) bool) {
+	candidates := root.Get("candidates")
+	if !candidates.IsArray() {
+		return
+	}
+	var ordinal int64
+	candidates.ForEach(func(_, candidate gjson.Result) bool {
+		index := ordinal
+		ordinal++
+		if !restorableObject(candidate) {
+			return true
+		}
+		if raw := candidate.Get("index"); raw.Exists() {
+			n, err := strconv.ParseUint(raw.Raw, 10, 7)
+			if err != nil {
+				return true
+			}
+			index = int64(n)
+		}
+		if index >= 128 {
+			return true
+		}
+		content := candidate.Get("content")
+		parts := content.Get("parts")
+		if !restorableRole(content, "model") || !parts.IsArray() {
+			if sse {
+				w.endPart(index)
+			}
+			return w.err == nil
+		}
+		ok := true
+		parts.ForEach(func(_, part gjson.Result) bool {
+			text := part.Get("text")
+			visible := text.Type == gjson.String && restorableObject(part)
+			if visible {
+				part.ForEach(func(k, v gjson.Result) bool {
+					switch k.Str {
+					case "text", "thoughtSignature", "thought_signature":
+					case "thought":
+						visible = v.Type == gjson.False
+					default:
+						visible = false
+					}
+					return visible
+				})
+			}
+			if !visible {
+				if sse {
+					w.endPart(index)
+				}
+				return w.err == nil
+			}
+			ok = visit(text, index, sse, false)
+			return ok
+		})
+		if sse && candidate.Get("finishReason").Str != "" {
+			w.endPart(index)
+		}
+		return ok && w.err == nil
+	})
 }

@@ -56,7 +56,7 @@ func Record(userID int64, protocol string, action string, count int, elapsed tim
 		return
 	}
 	switch protocol {
-	case "chat", "responses", "messages":
+	case "chat", "responses", "messages", "images", "gemini":
 	default:
 		return
 	}

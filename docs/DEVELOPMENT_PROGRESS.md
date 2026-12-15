@@ -1,5 +1,11 @@
 # Sub2Redact 候选版交付与验收
 
+## RC13 图片、附件和 Gemini
+
+[接口与验证范围](../tools/privacy-proof/media.md) · [原版和候选版对照](../tools/privacy-proof/rc13-media.json) · [升级演练](../tools/privacy-proof/rc13-smoke.json)
+
+新增两个独立统计分类和迁移 256。原版、RC12 及 RC13 数据库分别有 306、310、311 项迁移。首次演练每次查询单独启动数据库客户端，暂停 59.19 秒后排队超时。复用连接后按相同 45 秒排队上限复测，三次暂停 4.59、1.43 和 1.32 秒。测试机负载变化，不能据此估算线上切换时间。
+
 ## RC12 单实例升级与回退 · dev/rc12-migration
 
 [切换手册](../tools/privacy-proof/handoff.md) · [合成数据验单](../tools/privacy-proof/rc12-handoff.json)

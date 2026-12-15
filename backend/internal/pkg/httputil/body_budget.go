@@ -183,3 +183,10 @@ func releaseRequestBodyMemory(ctx context.Context, n int64) {
 	r.budget.mu.Unlock()
 	r.bytes -= n
 }
+
+// BodyFitsMemoryLimit checks only the static cap. Temporary contention is
+// still handled by ReserveRequestBodyMemory, never as an oversize response.
+func BodyFitsMemoryLimit(ctx context.Context, size int64) bool {
+	r, _ := ctx.Value(bodyMemoryReservationKey{}).(*bodyMemoryReservation)
+	return r == nil || size <= r.budget.limit
+}

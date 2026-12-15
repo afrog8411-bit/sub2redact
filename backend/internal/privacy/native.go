@@ -16,6 +16,14 @@ type nativeFields map[string]string
 
 var nativeShapes = map[string]nativeFields{
 	"input_tokens":      inputTokensFields,
+	"chatImage":         {"type": "=image_url", "image_url": "imageURL"},
+	"imageURL":          {"url": "imageDataURL", "detail": "=auto low high"},
+	"chatFile":          {"type": "=file", "file": "fileContent"},
+	"fileContent":       {"filename": "attachmentName", "file_data": "textDataURL"},
+	"responseImage":     {"type": "=input_image", "image_url": "imageDataURL", "detail": "=auto low high original"},
+	"responseFile":      {"type": "=input_file", "filename": "attachmentName", "file_data": "textDataURL"},
+	"messageImage":      {"type": "=image", "source": "imageSource", "cache_control": "cache"},
+	"messageDocument":   {"type": "=document", "source": "documentSource", "cache_control": "cache", "title": "text", "context": "text"},
 	"namespace":         {"type": "=namespace", "name": "id", "description": "text", "tools": "[]function"},
 	"contextManagement": {"edits": "[]clearThinking"},
 	"clearThinking":     {"type": "=clear_thinking_20251015", "keep": "=all"},
@@ -65,7 +73,10 @@ var nativeShapes = map[string]nativeFields{
 
 var nativeRequired = map[string][]string{
 	"input_tokens": {"model", "input"},
-	"namespace":    {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
+	"chatImage":    {"type", "image_url"}, "imageURL": {"url"}, "chatFile": {"type", "file"}, "fileContent": {"filename", "file_data"},
+	"responseImage": {"type", "image_url"}, "responseFile": {"type", "filename", "file_data"},
+	"messageImage": {"type", "source"}, "messageDocument": {"type", "source"},
+	"namespace": {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
 	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
 	"chatTool": {"type", "function"}, "chatFunction": {"name"}, "chatCall": {"id", "type", "function"}, "chatInvocation": {"name", "arguments"},
 	"chatChoice": {"type", "function"}, "chatName": {"name"},
@@ -81,11 +92,23 @@ var nativeRequired = map[string][]string{
 
 type nativeRequest struct {
 	*scanner
-	nodes     int
-	fixed     []string
-	arguments bool
-	replay    []string
-	schema    *schemaLimits
+	nodes            int
+	attachments      int
+	attachmentBytes  int
+	imageOutputBytes int
+	fixed            []string
+	arguments        bool
+	replay           []string
+	schema           *schemaLimits
+}
+
+// The larger envelope budget only applies to validated attachments. Reject a
+// single oversized field before passing it to the text detectors.
+func (n *nativeRequest) scan(s string) (string, error) {
+	if len(s) > MaxChatBytes {
+		return "", ErrUnsupported
+	}
+	return n.scanner.scan(s)
 }
 
 type nativeArgs map[string]any
@@ -97,6 +120,9 @@ type protocolLiteral string
 // ProtocolFamily keeps counts in the matching generation policy, statistics and
 // marker scope. The input schema remains specific to each endpoint.
 func ProtocolFamily(protocol string) string {
+	if protocol == "image_generation" || protocol == "image_edit" {
+		return "images"
+	}
 	if protocol == "input_tokens" {
 		return "responses"
 	}
@@ -108,17 +134,20 @@ func ProtocolFamily(protocol string) string {
 
 func (p *scanner) native(protocol string, body []byte) error {
 	switch protocol {
-	case "chat", "responses", "messages", "count_tokens", "input_tokens":
+	case "gemini", "chat", "responses", "messages", "count_tokens", "input_tokens":
 	default:
 		return ErrUnsupported
 	}
-	if len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
+	if len(body) > MaxMediaBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
 		return ErrUnsupported
 	}
 	n := nativeRequest{scanner: p}
 	root, err := n.read(protocol, gjson.ParseBytes(body), 0)
 	if err != nil {
 		return err
+	}
+	if len(body)-n.attachmentBytes > MaxChatBytes {
+		return ErrUnsupported
 	}
 	replace := p.replacer()
 	// Identifiers, schema keys and numeric values must retain their exact
@@ -154,7 +183,7 @@ func (p *scanner) native(protocol string, body []byte) error {
 		}
 	}
 	encoded, err := json.Marshal(result)
-	if err != nil || len(encoded) > MaxChatBytes {
+	if err != nil || len(encoded) > MaxMediaBytes || (n.attachments == 0 && len(encoded) > MaxChatBytes) {
 		return ErrUnsupported
 	}
 	p.x.Body = encoded
@@ -186,6 +215,10 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		return n.readSchema(kind, v, depth)
 	}
 	switch kind {
+	case "imageDataURL", "textDataURL", "imageSource", "documentSource", "attachmentName":
+		return n.readAttachment(kind, v)
+	case "gemini":
+		return n.readGemini(v, depth)
 	case "id":
 		if !modelID.MatchString(v.Str) {
 			return nil, ErrUnsupported
@@ -274,6 +307,27 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	}
 	typ := m["type"].Str
 	switch kind {
+	case "userChat", "userResponses", "userMessages":
+		if attachment := attachmentKind(kind, typ); attachment != "" {
+			return n.read(attachment, v, depth+1)
+		}
+		switch kind {
+		case "userChat":
+			if typ != "text" || len(m) != 2 {
+				return nil, ErrUnsupported
+			}
+			kind = "block"
+		case "userResponses":
+			kind = "openBlock"
+		case "userMessages":
+			if typ == "text" {
+				kind = "block"
+			} else if typ == "tool_use" || typ == "tool_result" {
+				kind = typ
+			} else {
+				return nil, ErrUnsupported
+			}
+		}
 	case "chatFormat", "responseFormat":
 		n.x.jsonOutput = typ == "json_schema" || typ == "json_object"
 		if typ != "json_schema" {
@@ -368,6 +422,16 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		if field == "" {
 			return nil, ErrUnsupported
 		}
+		if k == "content" && m["role"].Str == "user" && child.IsArray() {
+			if item := attachmentList(kind, child); item != "" {
+				value, err := n.read("[]"+item, child, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				out[k] = value
+				continue
+			}
+		}
 		value, err := n.read(field, child, depth+1)
 		if err != nil {
 			return nil, err
@@ -384,7 +448,7 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 	if !v.IsArray() {
 		return nil, ErrUnsupported
 	}
-	if item == "block" || item == "part" {
+	if item == "block" || item == "part" || item == "userChat" || item == "userMessages" {
 		return n.claudeBlocks(item, v, depth)
 	}
 	out := make([]any, 0)
@@ -405,7 +469,7 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 		if err != nil {
 			return false
 		}
-		if item == "openBlock" {
+		if item == "openBlock" || item == "userResponses" {
 			block := value.(map[string]any)
 			if s, ok := block["text"].(string); ok {
 				if last != nil {
@@ -440,6 +504,8 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
 		return r.mask(x, false)
+	case encodedTextAttachment:
+		return x.mask(r)
 	case preservedMarker:
 		if strings.HasPrefix(string(x), "[[SR:") {
 			current, ok := r.legacy[string(x)]

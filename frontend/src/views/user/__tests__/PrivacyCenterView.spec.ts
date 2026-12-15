@@ -43,13 +43,18 @@ describe('Privacy center', () => {
     summary.mockResolvedValueOnce({ data: {
       ...counts,
       daily: [{ ...counts, date: '2026-12-10' }],
-      protocols: [{ ...counts, protocol: 'responses' }]
+      protocols: ['responses', 'images', 'gemini'].map(protocol => ({ ...counts, protocol }))
     } })
     const view = render()
     await flushPromises()
     expect(get).toHaveBeenCalledWith('/privacy/summary', { signal: expect.any(AbortSignal) })
     expect(view.findAll('dd').map(node => node.text())).toEqual(['11', '6', '2', '9', '1.5 ms'])
-    expect(view.findAll('tbody th').map(node => node.text())).toEqual(['responses', '2026-12-10'])
+    expect(view.findAll('tbody th').map(node => node.text())).toEqual(['responses', 'images', 'gemini', '2026-12-10'])
+    expect(view.text()).toContain('Inline images and plain text attachments')
+    expect(view.text()).toContain('strips image metadata')
+    expect(view.text()).toContain('still see the pixels')
+    expect(view.text()).toContain('do not run OCR')
+    expect(view.text()).toContain('Unsupported requests are rejected')
     const notice = view.get('[role="note"]')
     expect(notice.text()).toContain('not 100% reliable')
     expect(notice.text()).toContain('prompt cache hits')

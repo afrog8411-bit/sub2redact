@@ -52,9 +52,14 @@ func TestPrivacyStatsPostgres(t *testing.T) {
  (1,$1::date-7,'chat',99,99,0,99,99000),
  (1,$1::date-6,'chat',1,0,0,0,1000),
  (2,$1::date-8,'messages',99,0,99,0,99000)`, now.Format(time.DateOnly))
+	migration, err = os.ReadFile("../../migrations/256_privacy_media_protocols.sql")
+	require.NoError(t, err)
+	run(string(migration))
 	stop := Start(db)
 	Record(1, "chat", "masked", 3, 2*time.Millisecond)
 	Record(1, "chat", "checked", 0, 3*time.Millisecond)
+	Record(2, "images", "checked", 0, time.Millisecond)
+	Record(2, "gemini", "blocked", 0, time.Millisecond)
 	Record(2, "chat", "masked", 100, 100*time.Millisecond)
 	stop()
 	var expired int
@@ -81,7 +86,10 @@ func TestPrivacyStatsPostgres(t *testing.T) {
 	require.Equal(t, 2.5, first.Protocols[0].AvgMS)
 	second, err := Read(t.Context(), 2)
 	require.NoError(t, err)
-	require.Equal(t, Counts{Checked: 1, Masked: 1, Items: 100, AvgMS: 100, elapsed: 100000}, second.Counts)
+	require.Equal(t, Counts{Checked: 3, Masked: 1, Blocked: 1, Items: 100, AvgMS: 34, elapsed: 102000}, second.Counts)
+	require.Len(t, second.Protocols, 3)
+	require.Equal(t, "gemini", second.Protocols[1].Protocol)
+	require.Equal(t, "images", second.Protocols[2].Protocol)
 	empty, err := Read(t.Context(), 3)
 	require.NoError(t, err)
 	require.Zero(t, empty.Counts)

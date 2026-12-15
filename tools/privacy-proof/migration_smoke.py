@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 
+from migration_audit import psql_session
+from stack_smoke import DOCKER
 from handoff import control, digest, public, require, switch, Failure
 from stack_smoke import BACKEND, ROOT, Echo, HOST, EMAIL, MODEL, docker, wait_postgres, request
 
@@ -251,7 +253,7 @@ def exercise(root, stack, sql, redis_port, dbport, pw, programs, gate):
                 balance_reconciled=True,credential_forwarded=0,masked=True)
 
 
-def run(args):
+def run(args, scenario=exercise):
     programs={}
     with tempfile.TemporaryDirectory(prefix='handoff-') as folder,contextlib.ExitStack() as stack:
         root=Path(folder)
@@ -274,13 +276,14 @@ def run(args):
         wait_postgres(cid)
         dbhost,dbport=docker('port',cid,'5432/tcp').split(':')
         require(dbhost==HOST,'not local')
-        def sql(query):
-            return docker('exec','-i',cid,'psql','-XqAt','-v','ON_ERROR_STOP=1','-U','postgres',sql=query+'\n')
+        sql=stack.enter_context(psql_session([DOCKER,'exec','-i',cid],['-U','postgres']))
+        def execute(query):
+            return sql(query.rstrip().rstrip(';')+';')
         redis=stack.enter_context(sp.Popen(['python3','-I','-B','tools/privacy-proof/stack_real_redis.py',
             os.environ['PRIVACY_REDIS_SERVER'],'everysec'],cwd=ROOT,stdin=sp.PIPE,stdout=sp.PIPE))
         stack.callback(redis.stdin.close)
         redis_port=int(redis.stdout.readline())
-        report=exercise(root,stack,sql,redis_port,int(dbport),pw,programs,programs['gate'])
+        report=scenario(root,stack,execute,redis_port,int(dbport),pw,programs,programs['gate'])
     return report
 
 

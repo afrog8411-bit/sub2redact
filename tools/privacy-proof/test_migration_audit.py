@@ -58,6 +58,16 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(len(self.before["migrations"]), 306)
         self.assertEqual(sum(k.startswith("253_") for k in self.after["migrations"]), 2)
 
+    def test_rc12_upgrade(self):
+        sql = FakeSQL("after")
+        sql.history = [row for row in sql.history if row[0] != audit.MEDIA_MIGRATION]
+        baseline = audit.snapshot(sql, SECRET)
+        self.assertEqual(len(baseline["migrations"]), 310)
+        self.assertEqual(len(self.after["migrations"]), 311)
+        self.assertTrue(audit.verify(baseline, self.after))
+        with self.assertRaisesRegex(ValueError, "missing RC13"):
+            audit.verify(baseline, baseline)
+
     def test_migration_errors(self):
         for change in ("partial", "new", "tamper", "duplicate"):
             sql = FakeSQL("after")

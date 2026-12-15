@@ -9,6 +9,9 @@ For an already migrated baseline use current instead of before. Use a read-only
 role with full SELECT visibility. Each keyset batch uses a separate transaction.
 """
 import argparse
+import contextlib
+import functools
+import secrets
 import hashlib
 import hmac
 import json
@@ -19,7 +22,9 @@ import subprocess
 import sys
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
+MEDIA_MIGRATION = "256_privacy_media_protocols.sql"
 ADDITIONS = {
+    MEDIA_MIGRATION,
     "253_group_image_account_ids.sql", "253_privacy_daily_stats.sql",
     "254_privacy_key_policy.sql", "255_privacy_policy_bootstrap.sql",
 }
@@ -56,14 +61,15 @@ IGNORE = {
 }
 
 
+@functools.cache
 def approved():
     files = {}
     for path in (BACKEND / "migrations").glob("*.sql"):
         content = path.read_bytes().strip()
         if content:
             files[path.name] = {hashlib.sha256(content).hexdigest()}
-    if len(files) != 310 or not ADDITIONS <= files.keys():
-        raise ValueError("RC12 migration source set incomplete or changed")
+    if len(files) != 311 or not ADDITIONS <= files.keys():
+        raise ValueError("RC13 migration source set incomplete or changed")
     source = (BACKEND / "internal/repository/migrations_runner.go").read_text(encoding="utf8")
     for name, args in re.findall(r'"([^"\n]+\.sql)":\s*newMigrationChecksumCompatibilityRule\(([^)]*)\)', source):
         hashes = set(re.findall(r'"([a-f0-9]{64})"', args))
@@ -76,7 +82,7 @@ def stage_for(history):
     known = approved()
     if history.keys() == known.keys() - ADDITIONS:
         stage = "before"
-    elif history.keys() == known.keys():
+    elif history.keys() in (known.keys() - {MEDIA_MIGRATION}, known.keys()):
         stage = "after"
     else:
         raise ValueError("unknown, missing or partial migrations")
@@ -185,8 +191,8 @@ def snapshot(sql, secret: bytes) -> dict:
 
 
 def verify(before, after):
-    if after["stage"] != "after":
-        raise ValueError("missing RC12 migrations")
+    if after["stage"] != "after" or MEDIA_MIGRATION not in after["migrations"]:
+        raise ValueError("missing RC13 migrations")
     for data in (before, after):
         if stage_for(data["migrations"]) != data["stage"]:
             raise ValueError("wrong migration stage")
@@ -212,9 +218,30 @@ def verify(before, after):
     return True
 
 
-def psql(statement):
-    return subprocess.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1"], check=True,
-                          input=statement, capture_output=True, encoding="utf8").stdout
+@contextlib.contextmanager
+def psql_session(prefix=(), args=()):
+    """Reuse one client connection, retaining separate read-only batch transactions."""
+    command = [*prefix, "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", *args]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, encoding="utf8") as proc:
+        def query(statement):
+            marker = secrets.token_hex(24)
+            proc.stdin.write(statement + "\n\\echo " + marker + "\n")
+            proc.stdin.flush()
+            rows = []
+            for line in proc.stdout:
+                if line.rstrip() == marker:
+                    return "".join(rows).strip()
+                rows.append(line)
+            raise ValueError("database session ended during verification")
+        try:
+            yield query
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def main():
@@ -225,7 +252,8 @@ def main():
     if not (os.getenv("PGDATABASE") or os.getenv("PGSERVICE")):
         parser.error("set PGDATABASE or PGSERVICE explicitly")
     secret = bytes.fromhex(os.environ.pop("MIGRATION_AUDIT_SECRET", ""))
-    result = snapshot(psql, secret)
+    with psql_session() as sql:
+        result = snapshot(sql, secret)
     if result["stage"] != ("after" if args.stage == "current" else args.stage):
         raise ValueError("unexpected database stage")
     if args.stage != "after":

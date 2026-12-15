@@ -28,12 +28,15 @@ func TestPrivacyReviewedRoutes(t *testing.T) {
 	require.NoError(t, err)
 	reviewed := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")), "\n")
 	require.Equal(t, reviewed, paths, "check ingress protection and retention for every route change")
+	expectPrivacyPolicies(t, 4)
 	blocked := 0
 	for _, route := range reviewed {
 		switch route {
 		case "POST /chat/completions", "POST /v1/chat/completions", "POST /responses", "POST /v1/responses", "POST /backend-api/codex/responses", "POST /v1/messages":
 			continue
 		case "POST /messages/count_tokens", "POST /v1/messages/count_tokens":
+			continue
+		case "GET /v1beta/models", "GET /v1beta/models/:model", "GET /antigravity/v1beta/models", "GET /antigravity/v1beta/models/:model":
 			continue
 		case "GET /responses", "GET /v1/responses", "GET /backend-api/codex/responses", "GET /backend-api/codex/models", "GET /models", "GET /v1/models", "GET /v1/usage", "GET /v1/sub2api/billing":
 			continue

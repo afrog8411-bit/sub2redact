@@ -216,13 +216,31 @@ func (e *Engine) PreparePolicy(protocol string, body []byte, userID, keyID int64
 	return e.PreparePolicyContext(context.Background(), protocol, body, userID, keyID, mode, version)
 }
 func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body []byte, userID, keyID int64, mode string, version int64) (*Exchange, error) {
+	p, err := e.newScanner(ctx, protocol, len(body), userID, keyID, mode, version)
+	if err != nil {
+		return nil, err
+	}
+	x := p.x
+	if err := p.native(protocol, body); err != nil {
+		x.Close()
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		x.Close()
+		return nil, ErrUnavailable
+	}
+	return x, nil
+}
+func PrepareChat(body []byte) (*Exchange, error) { return NewEngine(nil).Prepare("chat", body, 0, 0) }
+
+func (e *Engine) newScanner(ctx context.Context, protocol string, bodySize int, userID, keyID int64, mode string, version int64) (*scanner, error) {
 	if ctx.Err() != nil || e == nil || version < 0 || (mode != "standard" && mode != "enhanced") || (mode == "enhanced" && e.detect == nil) {
 		return nil, ErrUnavailable
 	}
 	x := &Exchange{Protocol: protocol, values: make(map[string]string)}
 	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID]}
 	if mode == "enhanced" {
-		p.ctx = withGuardBudget(ctx, len(body))
+		p.ctx = withGuardBudget(ctx, bodySize)
 		p.detect = e.detect
 		p.seen = make(map[string]bool)
 	}
@@ -235,14 +253,5 @@ func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body
 		p.ctx = withMemoScope(p.ctx, p.scope)
 		p.ctx = context.WithValue(p.ctx, modelKindsKey{}, map[string]string{})
 	}
-	if err := p.native(protocol, body); err != nil {
-		x.Close()
-		return nil, err
-	}
-	if ctx.Err() != nil {
-		x.Close()
-		return nil, ErrUnavailable
-	}
-	return x, nil
+	return &p, nil
 }
-func PrepareChat(body []byte) (*Exchange, error) { return NewEngine(nil).Prepare("chat", body, 0, 0) }

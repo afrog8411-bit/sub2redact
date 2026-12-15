@@ -203,8 +203,10 @@ def main():
     require(1<=args.drain<=3600 and all(p.is_absolute() for p in (args.current,args.target,args.control)),
             'absolute paths and a bounded drain deadline required')
     require(os.environ.get('PGDATABASE') or os.environ.get('PGSERVICE'),'select audit database explicitly')
-    print(json.dumps(switch(args.current,args.target,args.sha256,args.control,Systemd(args.unit),
-                            audit.psql,drain=args.drain,first=args.from_upstream,active_ws=args.drain_websockets)))
+    with audit.psql_session() as sql:
+        print(json.dumps(switch(args.current,args.target,args.sha256,args.control,Systemd(args.unit),
+                                sql,drain=args.drain,first=args.from_upstream,active_ws=args.drain_websockets)))
+
 
 
 if __name__=='__main__':

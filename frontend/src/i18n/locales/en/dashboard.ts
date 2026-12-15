@@ -351,6 +351,7 @@ export default {
     protocols: 'Protocol',
     empty: 'No checks recorded in the last 7 days.',
     unavailable: 'Could not load redaction statistics. Try refreshing later.',
+    mediaScope: 'Inline images and plain text attachments are supported. The server redacts prompts on supported image endpoints and text in plain text attachments. It strips image metadata, but the model provider can still see the pixels, including any text in the image. We do not run OCR. Unsupported requests are rejected.',
     scope: 'These figures cover recorded checks for your account. They cannot confirm that every endpoint has redaction enabled.',
     proof: 'View privacy proof',
     policies: 'Redaction by API key',

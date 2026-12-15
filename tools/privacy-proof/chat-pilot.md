@@ -39,7 +39,7 @@ curl -f http://127.0.0.1:18080/health
 
 ## 协议边界
 
-POST `/chat/completions`、`/v1/chat/completions`、`/v1/messages`、`/responses`、`/v1/responses`、`/backend-api/codex/responses` 支持限定文本结构。Messages 接受固定的 `?beta=true`。三个 Responses 路径支持 WebSocket 逐轮转成 POST，每轮重新鉴权，仅接收完整历史，当前轮完成前拒绝第二个创建请求。工具定义、函数参数与结果经过检查。回复只还原普通可见文本，工具参数、签名及 ID 保持原值。客户端如果依赖真实工具参数、图片、隐式历史或未支持的协议，需要独立验证。连续文本块合并时只保留末尾缓存边界。标记按进程、用户、Key 与协议隔离，进程重启后改变。实际供应商缓存费用未经验证。
+POST `/chat/completions`、`/v1/chat/completions`、`/v1/messages`、`/responses`、`/v1/responses`、`/backend-api/codex/responses` 支持限定文本结构。Messages 接受固定的 `?beta=true`。三个 Responses 路径支持 WebSocket 逐轮转成 POST，每轮重新鉴权，仅接收完整历史，当前轮完成前拒绝第二个创建请求。工具定义、函数参数与结果经过检查。回复只还原普通可见文本，工具参数、签名及 ID 保持原值。客户端如果依赖真实工具参数、图片、隐式历史或未支持的协议，需要独立验证。连续文本块合并时只保留末尾缓存边界。标记按固定部署密钥、用户、Key、策略版本与协议隔离。映射只在当前请求中有效。图片、文本附件和 Gemini 的具体范围见 [RC13 说明](media.md)。实际供应商缓存费用未经验证。
 
 两个 Messages 计数别名与三个 Responses 的 `/input_tokens` 后缀使用与生成路径相同的文本保护。只接受已验证的参数。计数不计入生成用量。Chat 与 Responses 支持受限结构化输出，工具参数不自动恢复。代理应拒绝携带任意提示词和凭据的查询字符串。参见[完整矩阵](client-matrix.md)。
 
