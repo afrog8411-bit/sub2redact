@@ -149,6 +149,8 @@ func (p *scanner) native(protocol string, body []byte) error {
 	return nil
 }
 
+const maxNativeNodes = 16384
+
 func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error) {
 	if kind == "arguments" {
 		n.arguments = true
@@ -156,7 +158,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		kind = "data"
 	}
 	n.nodes++
-	if depth > 32 || n.nodes > 16384 {
+	if depth > 32 || n.nodes > maxNativeNodes {
 		return nil, ErrUnsupported
 	}
 	if strings.HasPrefix(kind, "=") {
@@ -196,11 +198,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		if v.Type == gjson.String {
 			return n.scan(v.Str)
 		}
-		text, err := n.content(v)
-		if err != nil {
-			return nil, err
-		}
-		return []any{map[string]any{"type": protocolLiteral("text"), "text": text}}, nil
+		return n.chatBlocks(v)
 	case "stop":
 		if v.Type == gjson.String {
 			return n.scan(v.Str)
@@ -424,6 +422,8 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
 		return r.mask(x, false)
+	case chatBlocks:
+		return x.mask(r)
 	case schemaProperties:
 		return x.mask(r)
 	case nativeArgs:
@@ -477,6 +477,10 @@ func (p *scanner) replacer() *nativeMatcher {
 	return r
 }
 func (r *nativeMatcher) mask(s string, fixed bool) (string, error) {
+	return r.maskText(s, fixed, nil)
+}
+
+func (r *nativeMatcher) maskText(s string, fixed bool, onMatch func(start, end, maskedEnd int)) (string, error) {
 	if len(r.p.tokens) == 0 {
 		return s, nil
 	}
@@ -523,6 +527,9 @@ func (r *nativeMatcher) mask(s string, fixed bool) (string, error) {
 		r.used[token] = r.p.x.values[token]
 		out.WriteString(s[cursor:i])
 		out.WriteString(token)
+		if onMatch != nil {
+			onMatch(i, end, out.Len())
+		}
 		cursor = end
 		i = end
 	}

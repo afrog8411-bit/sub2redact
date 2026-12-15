@@ -2,8 +2,8 @@ package privacy
 
 import (
 	"context"
+
 	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie"
-	"strings"
 )
 
 const maxGuardText = 8 << 10
@@ -40,18 +40,13 @@ func guardDetector(find func(string) []magpie.Span) func(string) ([]string, erro
 }
 
 func guardContextDetector(find func(context.Context, string) ([]magpie.Span, error)) contextDetector {
-	slots := make(chan struct{}, 2)
+	admission := newGuardAdmission()
 	return func(ctx context.Context, text string) (out []string, err error) {
-		if len(text) > maxGuardText {
-			return nil, ErrUnavailable
-		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		if len(text) > maxGuardText || !admission.acquire(ctx) {
 			return nil, ErrUnavailable
 		}
 		defer func() {
-			<-slots
+			admission.release()
 			if recover() != nil {
 				out, err = nil, ErrUnavailable
 			}
@@ -68,6 +63,9 @@ func guardContextDetector(find func(context.Context, string) ([]magpie.Span, err
 			for len(phones) > 0 && phones[0][1] <= s.Start {
 				emitPhone()
 			}
+			if irrelevantModelSpan(text, s) {
+				continue
+			}
 			if len(phones) > 0 && s.Start >= phones[0][0] && s.End <= phones[0][1] && (s.Label == "phone" || s.Label == "payment_card" || s.Label == "account") {
 				continue
 			}
@@ -77,11 +75,7 @@ func guardContextDetector(find func(context.Context, string) ([]magpie.Span, err
 			case "private_person", "private_address", "phone", "email":
 				value := text[s.Start:s.End]
 				if s.Label == "private_address" {
-					if strings.HasSuffix(value, "附近") {
-						value = strings.TrimSuffix(value, "附近")
-					} else if strings.HasSuffix(value, "附") && strings.HasPrefix(text[s.End:], "近") {
-						value = strings.TrimSuffix(value, "附")
-					}
+					value = trimModelAddress(text, s.Start, s.End)
 				}
 				if value != "" {
 					out = append(out, value)

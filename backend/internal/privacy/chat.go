@@ -83,6 +83,9 @@ func (p *scanner) scan(text string) (string, error) {
 	if p.fields > 4096 || strings.Contains(text, markerStart) {
 		return "", ErrUnsupported
 	}
+	if hasCredentialLiteral(text) {
+		return "", ErrBlocked
+	}
 	pos := 0
 	err := magpie.Scan(text, func(start, end int, kind string) error {
 		switch kind {
@@ -160,29 +163,6 @@ func object(v gjson.Result) (map[string]gjson.Result, error) {
 	}
 	return m, nil
 }
-func (p *scanner) content(c gjson.Result) (string, error) {
-	if c.Type == gjson.String {
-		return p.scan(c.Str)
-	}
-	if !c.IsArray() {
-		return "", ErrUnsupported
-	}
-	var text strings.Builder
-	valid := true
-	c.ForEach(func(_, part gjson.Result) bool {
-		m, e := object(part)
-		if e != nil || len(m) != 2 || m["type"].Str != "text" || m["text"].Type != gjson.String {
-			valid = false
-			return false
-		}
-		text.WriteString(m["text"].Str)
-		return true
-	})
-	if !valid || text.Len() == 0 {
-		return "", ErrUnsupported
-	}
-	return p.scan(text.String())
-}
 
 // Engine shares only a random process key and an optional offline detector.
 // Stable tokens help prefix reuse. Only the current exchange can restore them.
@@ -244,6 +224,7 @@ func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body
 	x := &Exchange{Protocol: protocol, values: make(map[string]string)}
 	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID]}
 	if mode == "enhanced" {
+		p.ctx = withGuardBudget(ctx, len(body))
 		p.detect = e.detect
 		p.seen = make(map[string]bool)
 	}
