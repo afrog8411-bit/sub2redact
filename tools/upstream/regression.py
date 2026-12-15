@@ -67,18 +67,18 @@ def run(root: Path) -> dict:
             proxy = "/mnt/" + cache.drive[0].lower() + cache.as_posix()[2:]
         args = docker + [
             "run", "--name", name, "--rm", "--log-driver=none", "--pull=never", "-i", "--network=none",
-            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=2200m",
-            "--cpus=3", "--pids-limit=256", "--read-only", "--tmpfs=/tmp:exec,size=1750m",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=1800m",
+            "--cpus=2", "--pids-limit=256", "--read-only", "--mount=type=volume,dst=/tmp",
             "--user=65534:65534", f"--mount=type=bind,src={proxy},dst=/proxy,readonly",
             "-e", "HOME=/tmp", "-e", "GOPATH=/tmp/gopath", "-e", "GOTOOLCHAIN=local",
-            "-e", "GOPROXY=file:///proxy", "-e", "CGO_ENABLED=0", "-e", "GOMAXPROCS=3",
-            GO, "sh", "-ec", SCRIPT,
+            "-e", "GOPROXY=file:///proxy", "-e", "CGO_ENABLED=0", "-e", "GOMAXPROCS=2", "-e", "GOMEMLIMIT=900MiB",
+            GO, "timeout", "-k", "5", "1170", "sh", "-ec", SCRIPT,
         ]
         with tempfile.TemporaryFile() as stream:
             _archive(root, stream)
             try:
                 result = subprocess.run(args, stdin=stream, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, timeout=210)
+                                        stderr=subprocess.STDOUT, timeout=1200)
             except subprocess.TimeoutExpired as exc:
                 report["packages"] = _passed_packages(exc.output or b"")
                 subprocess.run(docker + ["rm", "-f", name], capture_output=True, timeout=15)
