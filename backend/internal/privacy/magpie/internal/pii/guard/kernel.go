@@ -57,8 +57,9 @@ func axpy32(c *[32]float32, w float32, v *[32]float32) {
 // scoresFast and mixFast, where the CPU has the instructions for them,
 // do what scores and mix do.
 var (
-	scoresFast func(q *[32]float32, kt []float32, out []float32)
-	mixFast    func(c *[32]float32, p, v []float32)
+	scoresFast  func(q *[32]float32, kt []float32, out []float32)
+	mixFast     func(c *[32]float32, p, v []float32)
+	extremaFast func(p *float32, n int) (lo, hi float32)
 )
 
 // scores sets out[u] to Σ q[i]·kt[i*len(out)+u]: q against each key, with
@@ -97,6 +98,13 @@ func mix(c *[32]float32, p, v []float32) {
 // neither caller tells apart (s-mx and 0-lo/scale come out the same).
 func maxOf(p []float32) float32 {
 	mx := float32(math.Inf(-1))
+	if extremaFast != nil && len(p) >= 32 {
+		n := len(p) &^ 7
+		_, hi := extremaFast(&p[0], n)
+		if hi == hi {
+			mx, p = hi, p[n:]
+		}
+	}
 	for _, s := range p {
 		if s > mx {
 			mx = s
@@ -108,6 +116,13 @@ func maxOf(p []float32) float32 {
 }
 
 func rangeOf(x []float32) (lo, hi float32) {
+	if extremaFast != nil && len(x) >= 32 {
+		n := len(x) &^ 7
+		a, b := extremaFast(&x[0], n)
+		if a == a {
+			lo, hi, x = min(0, a), max(0, b), x[n:]
+		}
+	}
 	for _, v := range x {
 		if v < lo {
 			lo = v

@@ -33,6 +33,8 @@ func TestPrivacyReviewedRoutes(t *testing.T) {
 		switch route {
 		case "POST /chat/completions", "POST /v1/chat/completions", "POST /responses", "POST /v1/responses", "POST /backend-api/codex/responses", "POST /v1/messages":
 			continue
+		case "POST /messages/count_tokens", "POST /v1/messages/count_tokens":
+			continue
 		case "GET /responses", "GET /v1/responses", "GET /backend-api/codex/responses", "GET /backend-api/codex/models", "GET /models", "GET /v1/models", "GET /v1/usage", "GET /v1/sub2api/billing":
 			continue
 		}

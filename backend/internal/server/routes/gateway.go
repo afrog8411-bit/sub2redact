@@ -34,19 +34,11 @@ func RegisterGatewayRoutes(
 	r := engine.Group("")
 	var protect gin.HandlerFunc
 	if cfg.Gateway.ChatPrivacyPilot {
-		var detector func(string) ([]string, error)
-		if cfg.Gateway.PrivacyModelDir != "" {
-			var err error
-			detector, err = privacy.LoadModel(cfg.Gateway.PrivacyModelDir)
-			if err != nil {
-				panic(fmt.Errorf("privacy model unavailable: %w", err))
-			}
-		}
-		privstats.SetEnhancedAvailable(detector != nil)
-		engine, err := privacy.NewConfiguredEngine(detector, cfg.Gateway.PrivacyWordsFile)
+		engine, err := privacy.NewGatewayEngine(cfg.Gateway.PrivacyModelDir, cfg.Gateway.PrivacyWordsFile)
 		if err != nil {
-			panic(err)
+			panic(fmt.Errorf("privacy engine unavailable: %w", err))
 		}
+		privstats.SetEnhancedAvailable(cfg.Gateway.PrivacyModelDir != "")
 		protect = middleware.PrivacyWithPolicy(engine, privstats.ResolvePolicy)
 		r.Use(middleware.PrivacyResponse())
 	}

@@ -39,6 +39,7 @@ var nativeShapes = map[string]nativeFields{
 	"responses": {"model": "id", "input": "input", "instructions": "text", "tools": "[]responseTool", "tool_choice": "choice", "stream": "bool", "store": "false", "parallel_tool_calls": "bool", "temperature": "number", "top_p": "number", "max_output_tokens": "number", "reasoning": "reasoning", "text": "settings", "service_tier": "=auto default priority flex", "truncation": "=auto disabled",
 		"include": "[]=reasoning.encrypted_content", "prompt_cache_key": "dropString", "client_metadata": "dropClient", "user": "dropString"},
 	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
+	"count_tokens":         {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"reasoning":            {"effort": "=none minimal low medium high xhigh", "summary": "=auto concise detailed"},
 	"settings":             {"verbosity": "=low medium high", "format": "format"},
 	"format":               {"type": "=text json_object"},
@@ -63,7 +64,7 @@ var nativeRequired = map[string][]string{
 	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
 	"chatTool": {"type", "function"}, "chatFunction": {"name"}, "chatCall": {"id", "type", "function"}, "chatInvocation": {"name", "arguments"},
 	"chatChoice": {"type", "function"}, "chatName": {"name"},
-	"responses": {"model", "input"}, "messages": {"model", "messages", "max_tokens"},
+	"responses": {"model", "input"}, "messages": {"model", "messages", "max_tokens"}, "count_tokens": {"model", "messages"},
 	"function": {"type", "name"}, "tool": {"name", "input_schema"}, "functionChoice": {"type", "name"},
 	"toolChoice": {"type"}, "format": {"type"}, "thinking": {"type"}, "cache": {"type"},
 	"responseMessage": {"role", "content"}, "message": {"role", "content"},
@@ -86,8 +87,22 @@ type nativeArgs map[string]any
 type preservedMarker string
 type protocolLiteral string
 
+// ProtocolFamily keeps token counts in the Messages policy, statistics and
+// marker scope. The input schema remains specific to each endpoint.
+func ProtocolFamily(protocol string) string {
+	if protocol == "count_tokens" {
+		return "messages"
+	}
+	return protocol
+}
+
 func (p *scanner) native(protocol string, body []byte) error {
-	if (protocol != "chat" && protocol != "responses" && protocol != "messages") || len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
+	switch protocol {
+	case "chat", "responses", "messages", "count_tokens":
+	default:
+		return ErrUnsupported
+	}
+	if len(body) > MaxChatBytes || !utf8.Valid(body) || !gjson.ValidBytes(body) {
 		return ErrUnsupported
 	}
 	n := nativeRequest{scanner: p}

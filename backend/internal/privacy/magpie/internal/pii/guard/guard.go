@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -68,12 +69,12 @@ func Load(dir string) (*Model, error) {
 	return m, nil
 }
 
-// Cores is how many cores the model reads on at most: half of them, and
-// never more than 4. It reads beside the agents and everything else on
-// the computer, and on all of them a long history unread kept every core
-// busy for as long as requests came (xinvxueyuan and shensmart on Discord,
-// 10-28: a 32-core Linux box spent 45 CPU seconds on each request).
-func Cores() int { return max(1, min(4, runtime.GOMAXPROCS(0)/2)) }
+// In the gateway reserve at least one logical processor for routing on
+// multi-core machines. Round half up so a three-core server can run the
+// two admitted inferences concurrently. Never create more than four workers.
+func modelWorkerLimit(procs int) int { return max(1, min(4, (procs+1)/2)) }
+
+func Cores() int { return modelWorkerLimit(runtime.GOMAXPROCS(0)) }
 
 // cores are the Cores() the model reads on, shared by every Find at once:
 // a window read on the CPU holds one or more, so requests read side by
@@ -82,8 +83,12 @@ var cores = make(chan struct{}, Cores())
 
 // take holds a core of cores, waiting for one, and up to want-1 more of
 // those free now: how many it holds, to give back.
-func take(want int) int {
-	cores <- struct{}{}
+func take(ctx context.Context, want int) int {
+	select {
+	case <-ctx.Done():
+		return 0
+	case cores <- struct{}{}:
+	}
 	n := 1
 	for n < want {
 		select {
@@ -112,10 +117,20 @@ func give(n int) {
 // more as are free, up to its share of them, so a lone short text is read
 // on every core and several texts at once a core each.
 func (m *Model) Find(text string) []Span {
+	spans, _ := m.FindContext(context.Background(), text)
+	return spans
+}
+
+// FindContext never decodes a partial set of windows. Wait for every worker
+// to return its permits even when a peer detects cancellation.
+func (m *Model) FindContext(ctx context.Context, text string) ([]Span, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	toks := m.tok.encode(text)
 	n := len(toks)
 	if n == 0 {
-		return nil
+		return nil, ctx.Err()
 	}
 	var starts []int
 	for start := 0; ; start = start + window - overlap {
@@ -143,17 +158,23 @@ func (m *Model) Find(text string) []Span {
 		for range at {
 			wg.Go(func() {
 				defer c.catch()
-				for w := int(next.Add(1)) - 1; w < len(starts); w = int(next.Add(1)) - 1 {
+				for w := int(next.Add(1)) - 1; w < len(starts) && ctx.Err() == nil; w = int(next.Add(1)) - 1 {
 					func() {
-						procs := take(max(1, Cores()/at))
+						procs := take(ctx, max(1, Cores()/at))
+						if procs == 0 {
+							return
+						}
 						defer give(procs)
-						lgs[w] = m.net.logits(ids(w), procs)
+						lgs[w] = m.net.logitsContext(ctx, ids(w), procs)
 					}()
 				}
 			})
 		}
 		wg.Wait()
 		c.rethrow()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	lab := make([]int, n)
 	prob := make([]float64, n)
@@ -185,7 +206,10 @@ func (m *Model) Find(text string) []Span {
 			margin[j], lab[j], prob[j] = mg, best, 1/sum
 		}
 	}
-	return decode(toks, lab, prob)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return decode(toks, lab, prob), nil
 }
 
 // carried is the first panic in the goroutines a read starts, panicked

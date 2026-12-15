@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -23,6 +24,8 @@ type Writer struct {
 	jsonDone        bool
 	depth           int
 	quoted, escaped bool
+	stream          bool
+	lineStart, scan int
 	// Native streams require event names and monotonic sequence numbers. Keep
 	// original lines until it is clear whether their trailing text is a marker.
 	pending  []byte
@@ -33,45 +36,69 @@ type Writer struct {
 
 const maxReply = 8 << 20
 
+var (
+	errReplyEncoding = errors.New("unsupported privacy response encoding")
+	errReplyInvalid  = errors.New("invalid privacy response")
+	errReplyLimit    = errors.New("privacy response limit")
+)
+
 func NewWriter(dst gin.ResponseWriter) *Writer { return &Writer{ResponseWriter: dst} }
 func (w *Writer) Bind(x *Exchange)             { w.x = x }
-func (w *Writer) transform() bool {
-	if !w.x.Active() || w.Status() < 200 || w.Status() >= 300 {
-		return false
+
+// Check before even an explicit Flush can commit a compressed response.
+// A bound request is protected even when the scanner found no matches.
+func (w *Writer) checkEncoding() error {
+	if w.x != nil && w.err == nil {
+		values := w.Header().Values("Content-Encoding")
+		if len(values) > 1 || (len(values) == 1 && values[0] != "" && !strings.EqualFold(strings.TrimSpace(values[0]), "identity")) {
+			w.err = errReplyEncoding
+		}
 	}
-	if enc := w.Header().Get("Content-Encoding"); enc != "" && enc != "identity" {
-		return false
-	}
-	media, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
-	return media == "application/json" || media == "text/event-stream"
+	return w.err
 }
 func (w *Writer) WriteHeaderNow() {
-	if w.x.Active() {
+	if w.x != nil {
+		if w.checkEncoding() != nil {
+			return
+		}
 		w.Header().Del("Content-Length")
 	}
 	w.ResponseWriter.WriteHeaderNow()
 }
-func (w *Writer) Flush()                            { w.WriteHeaderNow(); w.ResponseWriter.Flush() }
+func (w *Writer) Flush() {
+	w.WriteHeaderNow()
+	if w.err == nil {
+		w.ResponseWriter.Flush()
+	}
+}
 func (w *Writer) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 func (w *Writer) Write(p []byte) (int, error) {
-	if w.err != nil {
-		return 0, w.err
+	if err := w.checkEncoding(); err != nil {
+		return 0, err
 	}
-	if !w.transform() {
+	if w.x == nil || w.Status() < 200 || w.Status() >= 300 {
 		return w.ResponseWriter.Write(p)
 	}
+	media, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
+	media = strings.TrimSpace(media)
+	sse := strings.EqualFold(media, "text/event-stream")
+	if !sse && !strings.EqualFold(media, "application/json") {
+		return w.ResponseWriter.Write(p)
+	}
+	if !w.Written() {
+		w.Header().Del("Content-Length")
+	}
 	n := len(p)
-	sse := strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream")
 	if !sse {
 		if w.jsonDone {
-			if len(bytes.TrimSpace(p)) == 0 {
+			if len(bytes.Trim(p, " \t\r\n")) == 0 {
 				return n, nil
 			}
-			w.err = errors.New("unexpected data after JSON reply")
+			w.err = errReplyInvalid
 			return 0, w.err
 		}
-		if len(w.buf)+n > maxReply {
-			w.err = errors.New("privacy response buffer limit")
+		if n > maxReply-len(w.buf) {
+			w.err = errReplyLimit
 			return 0, w.err
 		}
 		w.buf = append(w.buf, p...)
@@ -96,49 +123,98 @@ func (w *Writer) Write(p []byte) (int, error) {
 				w.depth--
 			}
 		}
-		if w.depth == 0 && !w.quoted && len(bytes.TrimSpace(w.buf)) > 0 && gjson.ValidBytes(w.buf) {
-			if err := w.drain(false); err != nil {
-				return 0, err
+		if w.depth == 0 && !w.quoted && len(bytes.Trim(p, " \t\r\n")) > 0 {
+			if w.err = w.drain(w.buf, false); w.err != nil {
+				return 0, w.err
 			}
+			w.buf = nil
 			w.jsonDone = true
 			w.ResponseWriter.Flush()
 		}
 		return n, nil
 	}
-	w.WriteHeaderNow()
+	w.stream = true
 	for len(p) > 0 {
-		i := -1
-		if sse {
-			i = bytes.IndexByte(p, '\n')
-		}
-		size := len(p)
-		if i >= 0 {
-			size = i + 1
-		}
-		if len(w.buf)+size > maxReply {
-			w.err = errors.New("privacy response buffer limit")
+		size := min(len(p), maxReply-len(w.buf))
+		if size == 0 {
+			w.err = errReplyLimit
 			return 0, w.err
 		}
 		w.buf = append(w.buf, p[:size]...)
 		p = p[size:]
-		if i >= 0 {
-			if err := w.drain(true); err != nil {
-				return 0, err
-			}
+		if w.err = w.scanEvents(false); w.err != nil {
+			return 0, w.err
 		}
 	}
 	return n, nil
 }
 
+// SSE dispatches at an empty line. A later event field or a second data
+// line can change the meaning of the whole event, even across writes.
+func (w *Writer) scanEvents(eof bool) error {
+	for w.scan < len(w.buf) {
+		i := bytes.IndexAny(w.buf[w.scan:], "\r\n")
+		if i < 0 {
+			w.scan = len(w.buf)
+			break
+		}
+		i += w.scan
+		next := i + 1
+		if w.buf[i] == '\r' {
+			if next == len(w.buf) && !eof {
+				w.scan = i
+				break
+			}
+			if next < len(w.buf) && w.buf[next] == '\n' {
+				next++
+			}
+		}
+		if i > w.lineStart {
+			w.lineStart, w.scan = next, next
+			continue
+		}
+		if err := w.drain(w.buf[:next], true); err != nil {
+			return err
+		}
+		if next == len(w.buf) {
+			w.buf = w.buf[:0]
+		} else {
+			w.buf = w.buf[next:]
+		}
+		w.lineStart, w.scan = 0, 0
+	}
+	return nil
+}
+
 func (w *Writer) Finish() error {
-	if len(w.buf) > 0 && w.err == nil {
-		w.drain(strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream"))
+	if w.checkEncoding() == nil && w.stream {
+		w.err = w.scanEvents(true)
+	}
+	if w.err == nil && len(w.buf) > 0 {
+		w.err = errReplyInvalid
 	}
 	if w.err == nil {
 		w.flushTails()
 	}
 	if w.err == nil {
 		w.emit(nil)
+	}
+	if w.x != nil && w.err != nil {
+		if !w.Written() {
+			w.Header().Del("Content-Length")
+			w.Header().Del("Content-Encoding")
+		} else if w.stream && (w.err == errReplyInvalid || w.err == errReplyLimit || w.err == errReplyEncoding) {
+			// Never replay an event or include upstream bytes in a local error.
+			frame := "data: {\"error\":{\"type\":\"privacy_unavailable\",\"message\":\"privacy_unavailable\"}}\n\n"
+			switch w.x.Protocol {
+			case "messages":
+				frame = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"privacy_unavailable\",\"message\":\"privacy_unavailable\"}}\n\n"
+			case "responses":
+				frame = "event: error\ndata: {\"type\":\"error\",\"code\":\"privacy_unavailable\",\"message\":\"privacy_unavailable\"}\n\n"
+			}
+			_, _ = w.ResponseWriter.WriteString(frame)
+			w.ResponseWriter.Flush()
+		}
 	}
 	w.pending = nil
 	w.literals = nil
@@ -173,26 +249,141 @@ func (w *Writer) flushTail(index int64, part string) {
 	_, w.err = w.ResponseWriter.WriteString("data: " + string(frame) + "\n\n")
 }
 
-func (w *Writer) drain(sse bool) error {
-	line := w.buf
-	w.buf = w.buf[:0]
-	payload := line
-	if sse {
-		if bytes.HasPrefix(line, []byte("data:")) {
-			payload = line[5:]
-			if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
-				w.flushTails()
-				if w.err != nil {
-					return w.err
-				}
-			}
+// Replace the SSE field prefixes and metadata with JSON whitespace in a
+// private copy. This joins data lines without moving any JSON string span,
+// so edits can preserve the original wire bytes (including CRLF and IDs).
+func eventPayload(frame []byte) ([]byte, string) {
+	payload := bytes.Clone(frame)
+	var event string
+	for pos := 0; pos < len(frame); {
+		end := bytes.IndexAny(frame[pos:], "\r\n")
+		if end < 0 {
+			end = len(frame) - pos
+		}
+		end += pos
+		field := frame[pos:end]
+		if pos == 0 {
+			field = bytes.TrimPrefix(field, []byte("\ufeff"))
+		}
+		hide := end
+		if value, ok := bytes.CutPrefix(field, []byte("data:")); ok {
+			hide -= len(value)
+		} else if value, ok := bytes.CutPrefix(field, []byte("event:")); ok {
+			event = string(bytes.TrimPrefix(value, []byte(" ")))
+		}
+		for i := pos; i < hide; i++ {
+			payload[i] = ' '
+		}
+		pos = end + 1
+	}
+	return payload, event
+}
+
+// Check the decoded expansion before Restore allocates it. A response can
+// repeat the same request marker hundreds of thousands of times.
+func (w *Writer) fitsReply(s string, limit int) bool {
+	const width = len(markerStart) + 32 + 2
+	n := len(s)
+	for len(s) >= width {
+		i := strings.Index(s, markerStart)
+		if i < 0 || len(s)-i < width {
+			break
+		}
+		s = s[i:]
+		if value, ok := w.x.values[s[:width]]; ok {
+			n += len(value) - width
+			s = s[width:]
 		} else {
-			payload = nil
+			s = s[len(markerStart):]
 		}
 	}
-	if len(payload) > 0 && gjson.ValidBytes(payload) {
+	return n <= limit
+}
+
+// Marshal in bounded chunks: JSON escaping can expand each byte sixfold.
+func appendReplyString(out *bytes.Buffer, s string) error {
+	if out.Len() > maxReply-2 {
+		return errReplyLimit
+	}
+	out.WriteByte('"')
+	for len(s) > 0 {
+		n := min(len(s), 64<<10)
+		for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		if n == 0 {
+			return errReplyInvalid
+		}
+		part, _ := json.Marshal(s[:n])
+		if len(part)-2 > maxReply-out.Len()-1 {
+			return errReplyLimit
+		}
+		out.Write(part[1 : len(part)-1])
+		s = s[n:]
+	}
+	out.WriteByte('"')
+	return nil
+}
+
+// A client may use the last duplicate key whereas gjson selects the first.
+// Check only fields involved in deciding what may be restored. This keeps
+// the set bounded even if the upstream includes extensive custom metadata.
+func restorableObject(obj gjson.Result) bool {
+	if !obj.IsObject() {
+		return false
+	}
+	seen := make(map[string]bool)
+	ok := true
+	obj.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "type":
+			ok = value.Str != "error" && value.Str != "response.failed"
+		case "role":
+			ok = value.Str == "assistant"
+		case "error":
+			ok = value.Type == gjson.Null
+		case "status":
+			ok = value.Str != "failed" && value.Str != "error" && value.Str != "cancelled" && value.Str != "canceled"
+		case "finish_reason":
+			ok = value.Str != "error"
+		case "choices", "message", "content", "delta", "text", "index", "content_block",
+			"response", "output", "item", "part", "output_text", "output_index", "content_index":
+		default:
+			return true
+		}
+		ok = ok && !seen[key.Str]
+		seen[key.Str] = true
+		return ok
+	})
+	return ok
+}
+
+func (w *Writer) drain(line []byte, sse bool) error {
+	if !utf8.Valid(line) {
+		return errReplyInvalid
+	}
+	payload := line
+	var event string
+	if sse {
+		payload, event = eventPayload(line)
+		trimmed := bytes.Trim(payload, " \t\r\n")
+		if len(trimmed) == 0 {
+			return w.emit(line)
+		}
+		if bytes.Equal(trimmed, []byte("[DONE]")) {
+			w.flushTails()
+			if w.err != nil {
+				return w.err
+			}
+			return w.emit(line)
+		}
+	}
+	if !json.Valid(payload) {
+		return errReplyInvalid
+	}
+	if w.x.Active() {
 		root := gjson.ParseBytes(payload)
-		if root.Get("error").Type == gjson.Null && root.Get("type").Str != "error" {
+		if restorableObject(root) && (event == "" || event == "message" || event == root.Get("type").Str) {
 			var out bytes.Buffer
 			pos := 0
 			w.visibleText(root, sse, func(text gjson.Result, index int64, fragment, final bool) bool {
@@ -203,18 +394,27 @@ func (w *Writer) drain(sse bool) error {
 				if fragment {
 					s = w.partial(index, s, final)
 				}
+				if s == text.Str && w.tails[index] == "" && !strings.Contains(s, markerStart) {
+					return true
+				}
+				start := text.Index
+				end := start + len(text.Raw)
+				if start < pos || end > len(line) || string(line[start:end]) != text.Raw {
+					w.err = errReplyInvalid
+					return false
+				}
+				if !w.fitsReply(s, maxReply-out.Len()-(start-pos)-2) {
+					w.err = errReplyLimit
+					return false
+				}
 				s = w.x.Restore(s)
 				if s == text.Str && w.tails[index] == "" {
 					return true
 				}
-				start := len(line) - len(payload) + text.Index
-				end := start + len(text.Raw)
-				if start < pos || end > len(line) || string(line[start:end]) != text.Raw {
-					return true
-				}
-				encoded, _ := json.Marshal(s)
 				out.Write(line[pos:start])
-				out.Write(encoded)
+				if w.err = appendReplyString(&out, s); w.err != nil {
+					return false
+				}
 				if fragment && w.tails[index] != "" && (w.x.Protocol == "messages" || w.x.Protocol == "responses") {
 					if w.offsets == nil {
 						w.offsets = make(map[int64]int)
@@ -222,20 +422,19 @@ func (w *Writer) drain(sse bool) error {
 					w.offsets[index] = len(w.pending) + out.Len() - 1
 				}
 				pos = end
-				return out.Len() <= maxReply
+				return true
 			})
 			if w.err != nil {
 				return w.err
 			}
 			if pos > 0 {
+				if len(line)-pos > maxReply-out.Len() {
+					return errReplyLimit
+				}
 				out.Write(line[pos:])
 				line = out.Bytes()
 			}
 		}
-	}
-	if len(line) > maxReply {
-		w.err = errors.New("privacy restored response limit")
-		return w.err
 	}
 	if !sse && !w.ResponseWriter.Written() {
 		w.Header().Set("Content-Length", strconv.Itoa(len(line)))
@@ -246,7 +445,7 @@ func (w *Writer) drain(sse bool) error {
 func (w *Writer) emit(line []byte) error {
 	if len(w.offsets) > 0 {
 		if len(w.pending)+len(line) > maxReply {
-			w.err = errors.New("privacy pending stream limit")
+			w.err = errReplyLimit
 			return w.err
 		}
 		w.pending = append(w.pending, line...)
@@ -297,7 +496,7 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 		ok := true
 		if items.IsArray() {
 			items.ForEach(func(_, item gjson.Result) bool {
-				if item.Get("type").Str == kind {
+				if item.Get("type").Str == kind && restorableObject(item) {
 					ok = plain(item.Get("text"))
 				}
 				return ok
@@ -306,13 +505,13 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 		return ok
 	}
 	message := func(item gjson.Result) bool {
-		if item.Get("type").Str != "message" {
+		if item.Get("type").Str != "message" || !restorableObject(item) {
 			return true
 		}
 		return blocks(item.Get("content"), "output_text")
 	}
 	response := func(r gjson.Result) {
-		if r.Get("error").Type != gjson.Null || r.Get("status").Str == "failed" {
+		if sse && !restorableObject(r) {
 			return
 		}
 		r.ForEach(func(k, v gjson.Result) bool {
@@ -348,8 +547,8 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 			if typ == "response.content_part.done" {
 				w.endPart(index)
 			}
-			if root.Get("part.type").Str == "output_text" {
-				plain(root.Get("part.text"))
+			if part := root.Get("part"); part.Get("type").Str == "output_text" && restorableObject(part) {
+				plain(part.Get("text"))
 			}
 		case "response.output_item.added", "response.output_item.done":
 			message(root.Get("item"))
@@ -368,14 +567,16 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 		}
 		switch typ {
 		case "message_start":
-			blocks(root.Get("message.content"), "text")
+			if m := root.Get("message"); restorableObject(m) {
+				blocks(m.Get("content"), "text")
+			}
 		case "content_block_start":
-			if root.Get("content_block.type").Str == "text" {
-				visit(root.Get("content_block.text"), index, true, false)
+			if block := root.Get("content_block"); block.Get("type").Str == "text" && restorableObject(block) {
+				visit(block.Get("text"), index, true, false)
 			}
 		case "content_block_delta":
-			if root.Get("delta.type").Str == "text_delta" {
-				visit(root.Get("delta.text"), index, true, false)
+			if delta := root.Get("delta"); delta.Get("type").Str == "text_delta" && restorableObject(delta) {
+				visit(delta.Get("text"), index, true, false)
 			}
 		case "content_block_stop":
 			w.endPart(index)
@@ -387,15 +588,23 @@ func (w *Writer) visibleText(root gjson.Result, sse bool, visit func(gjson.Resul
 			return
 		}
 		root.Get("choices").ForEach(func(_, choice gjson.Result) bool {
+			if !restorableObject(choice) {
+				return true
+			}
 			if !sse {
-				return plain(choice.Get("message.content"))
+				m := choice.Get("message")
+				return !restorableObject(m) || plain(m.Get("content"))
 			}
 			index := choice.Get("index").Int()
 			if index < 0 || index >= 128 {
 				return true
 			}
 			final := choice.Get("finish_reason").Type == gjson.String
-			text := choice.Get("delta.content")
+			delta := choice.Get("delta")
+			if delta.Exists() && !restorableObject(delta) {
+				return true
+			}
+			text := delta.Get("content")
 			if final && text.Type != gjson.String {
 				w.endPart(index)
 			}

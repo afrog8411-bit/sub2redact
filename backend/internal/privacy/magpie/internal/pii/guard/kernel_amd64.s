@@ -288,6 +288,80 @@ vdone:
 	VZEROUPPER
 	RET
 
+// func mixAVX2(c, p, v *float32, n int)
+// The same order of additions as mix32, eight columns per register.
+TEXT ·mixAVX2(SB), NOSPLIT, $0-32
+	MOVQ c+0(FP), DI
+	MOVQ p+8(FP), SI
+	MOVQ v+16(FP), DX
+	MOVQ n+24(FP), CX
+	VMOVUPS (DI), Y0
+	VMOVUPS 32(DI), Y1
+	VMOVUPS 64(DI), Y2
+	VMOVUPS 96(DI), Y3
+mixloop:
+	VBROADCASTSS (SI), Y4
+	VMULPS (DX), Y4, Y5
+	VMULPS 32(DX), Y4, Y6
+	VMULPS 64(DX), Y4, Y7
+	VMULPS 96(DX), Y4, Y8
+	VADDPS Y5, Y0, Y0
+	VADDPS Y6, Y1, Y1
+	VADDPS Y7, Y2, Y2
+	VADDPS Y8, Y3, Y3
+	ADDQ $4, SI
+	ADDQ $128, DX
+	DECQ CX
+	JNE mixloop
+	VMOVUPS Y0, (DI)
+	VMOVUPS Y1, 32(DI)
+	VMOVUPS Y2, 64(DI)
+	VMOVUPS Y3, 96(DI)
+	VZEROUPPER
+	RET
+
+// func extremaAVX2(p *float32, n int) (lo, hi float32)
+// n is a positive multiple of 8. Track unordered lanes separately
+// because VMINPS and VMAXPS can silently discard NaNs.
+TEXT ·extremaAVX2(SB), NOSPLIT, $0-24
+	MOVQ p+0(FP), SI
+	MOVQ n+8(FP), CX
+	VMOVUPS (SI), Y0
+	VMOVAPS Y0, Y1
+	VXORPS Y2, Y2, Y2
+extloop:
+	VMOVUPS (SI), Y3
+	VMINPS Y3, Y0, Y0
+	VMAXPS Y3, Y1, Y1
+	VCMPPS $3, Y3, Y3, Y4
+	VORPS Y4, Y2, Y2
+	ADDQ $32, SI
+	SUBQ $8, CX
+	JNE extloop
+	VTESTPS Y2, Y2
+	JNE unordered
+	VEXTRACTF128 $1, Y0, X3
+	VEXTRACTF128 $1, Y1, X4
+	VMINPS X3, X0, X0
+	VMAXPS X4, X1, X1
+	VSHUFPS $0x4e, X0, X0, X3
+	VSHUFPS $0x4e, X1, X1, X4
+	VMINPS X3, X0, X0
+	VMAXPS X4, X1, X1
+	VSHUFPS $0xb1, X0, X0, X3
+	VSHUFPS $0xb1, X1, X1, X4
+	VMINPS X3, X0, X0
+	VMAXPS X4, X1, X1
+	VMOVSS X0, lo+16(FP)
+	VMOVSS X1, hi+20(FP)
+	VZEROUPPER
+	RET
+unordered:
+	MOVL $0x7fc00000, lo+16(FP)
+	MOVL $0x7fc00000, hi+20(FP)
+	VZEROUPPER
+	RET
+
 // func scoresAVX2(q, kt *float32, np int, out *float32)
 // scoresT, 32 keys a block where it can, 16 where not.
 TEXT ·scoresAVX2(SB), NOSPLIT, $0-32

@@ -16,6 +16,12 @@ func scoresT(q, kt *float32, np int, out *float32)
 func mix32(c, p, v *float32, n int)
 
 //go:noescape
+func mixAVX2(c, p, v *float32, n int)
+
+//go:noescape
+func extremaAVX2(p *float32, n int) (lo, hi float32)
+
+//go:noescape
 func dot4avx2(a, b *int8, k int, out *[4]int32)
 
 //go:noescape
@@ -53,6 +59,8 @@ func init() { pickKernels() }
 
 // pickKernels sets the fast kernels for this CPU.
 func pickKernels() {
+	packedMatmul = nil
+	extremaFast = nil
 	dot4fast = func(a, b []int8, out *[4]int32) {
 		_ = b[4*len(a)-1]
 		dot4sse(&a[0], &b[0], len(a), out)
@@ -73,6 +81,12 @@ func pickKernels() {
 	if !useAVX2 {
 		return
 	}
+	packedMatmul = matmulAVX2
+	extremaFast = extremaAVX2
+	mixFast = func(c *[32]float32, p, v []float32) {
+		_ = v[32*len(p)-1]
+		mixAVX2(&c[0], &p[0], &v[0], len(p))
+	}
 	dot4fast = func(a, b []int8, out *[4]int32) {
 		_ = b[4*len(a)-1]
 		dot4avx2(&a[0], &b[0], len(a), out)
@@ -88,4 +102,40 @@ func pickKernels() {
 		_, _ = bias[len(row)-1], smooth[len(row)-1]
 		geluAVX2(&row[0], &bias[0], &smooth[0], len(row), &avxK)
 	}
+}
+
+//go:noescape
+func quant16AVX2(x *float32, q *int16, n int, scale float32, zp int32)
+
+//go:noescape
+func tileAVX2(x *int16, w *int8, k, n int, scale, out *float32)
+
+// Center activations in int16, so that all differences in [-255,255] fit.
+// With zero weight zero-points the integer product needs no correction.
+func matmulAVX2(m *qmat, x, dst []float32, q16 []int16, rows, t int) []float32 {
+	padded := paddedRows(rows)
+	k, n := m.k, m.n
+	if rows == 0 {
+		return nil
+	}
+	x = x[:rows*k]
+	xs, xz := quantParams(x)
+	q := q16[:padded*k]
+	quant16AVX2(&x[0], &q[0], len(x), xs, xz)
+	out := dst[:padded*n]
+	parallel(t, n/16, func(a, b int) {
+		var scales [16]float32
+		for c := a * 16; c < b*16; c += 16 {
+			for i := range scales {
+				scales[i] = xs * m.scale[c+i]
+			}
+			w := m.w[c*k : (c+16)*k]
+			for r := 0; r < rows; r += tileRows {
+				qr := q[r*k : (r+tileRows)*k]
+				dst := out[r*n+c : (r+tileRows-1)*n+c+16]
+				tileAVX2(&qr[0], &w[0], k, n, &scales[0], &dst[0])
+			}
+		}
+	})
+	return out[:rows*n]
 }

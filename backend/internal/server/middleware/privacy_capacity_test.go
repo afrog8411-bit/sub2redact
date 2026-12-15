@@ -76,11 +76,11 @@ func TestPrivacyHTTPCapacity(t *testing.T) {
 	}
 	if dir := os.Getenv("ASTRLINK_TEST_DIR"); dir != "" {
 		t.Run("enhanced", func(t *testing.T) {
-			detect, err := privacy.LoadModel(dir)
+			engine, err := privacy.NewGatewayEngine(dir, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			measurePrivacyHTTP(t, privacy.NewEngine(detect), 1, 1, false)
+			measurePrivacyHTTP(t, engine, 1, 1, false)
 		})
 	}
 }
@@ -183,12 +183,12 @@ func TestPrivacyModelBurst(t *testing.T) {
 	if dir == "" {
 		t.Skip("requires pinned INT8 model")
 	}
-	detect, err := privacy.LoadModel(dir)
+	engine, err := privacy.NewGatewayEngine(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	router.Use(PrivacyResponse(), PrivacyWithEngine(privacy.NewEngine(detect)))
+	router.Use(PrivacyResponse(), PrivacyWithEngine(engine))
 	const path = "/v1/chat/completions"
 	var calls atomic.Int32
 	router.POST(path, func(c *gin.Context) {

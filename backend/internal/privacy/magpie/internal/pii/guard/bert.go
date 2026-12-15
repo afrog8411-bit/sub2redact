@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -23,14 +24,15 @@ const (
 	maxPos = 512
 )
 
-// qmat is a quantized weight [k, n], kept by column (w[c*k : c*k+k]) so
-// that each output is one contiguous dot product.
+// qmat is a quantized weight [k, n], stored by column for dot4 or in
+// 16-column tiles for a matching packed kernel.
 type qmat struct {
-	k, n  int
-	w     []int8
-	scale []float32
-	zp    []int32
-	sum   []int32 // each column's sum of w
+	k, n   int
+	w      []int8
+	packed bool
+	scale  []float32
+	zp     []int32
+	sum    []int32 // each column's sum of w
 	// src is w as the model has it, [k, n_i] by row, until fillMats
 	// lays it out
 	src [][]byte
@@ -183,9 +185,9 @@ func loadNet(path string) (*net, error) {
 	return nt, nil
 }
 
-// quant is DynamicQuantizeLinear: x as uint8 over its range (0 always in
-// it), with its scale and zero point, as ONNX Runtime computes them.
-func quant(x []float32) (q []uint8, scale float32, zp int32) {
+// quantParams returns DynamicQuantizeLinear's scale and zero point for
+// mapping the input range (including 0) to uint8.
+func quantParams(x []float32) (scale float32, zp int32) {
 	lo, hi := rangeOf(x)
 	scale = float32(1)
 	if hi != lo {
@@ -193,6 +195,11 @@ func quant(x []float32) (q []uint8, scale float32, zp int32) {
 	}
 	z := min(float32(255), max(float32(0), 0-lo/scale))
 	zp = int32(math.RoundToEven(float64(z)))
+	return scale, zp
+}
+
+func quant(x []float32) (q []uint8, scale float32, zp int32) {
+	scale, zp = quantParams(x)
 	q = make([]uint8, len(x))
 	for i, v := range x {
 		r := int32(math.RoundToEven(float64(v/scale))) + zp
@@ -203,10 +210,13 @@ func quant(x []float32) (q []uint8, scale float32, zp int32) {
 
 // matmul is x [rows, m.k] quantized, times m: float32(Σ (x-xz)(w-wz)) *
 // (xs*ws), as MatMulInteger, Cast and Mul do it, in out [rows, m.n], over
-// t goroutines. The
-// kernels take int8 on both sides, so x's uint8 q goes as q-128, and
-// Σ q·w = Σ (q-128)·w + 128·Σ w.
-func (m *qmat) matmul(x []float32, rows, t int) []float32 {
+// t goroutines. The packed kernel uses the window's q16 scratch space.
+func (m *qmat) matmul(x, dst []float32, q16 []int16, rows, t int) []float32 {
+	if m.packed {
+		return packedMatmul(m, x, dst, q16, rows, t)
+	}
+	// The dot4 kernels take int8 on both sides, so x's uint8 q goes
+	// as q-128, and Σ q·w = Σ (q-128)·w + 128·Σ w.
 	q, xs, xz := quant(x)
 	s := make([]int8, len(q))
 	xsum := make([]int32, rows)
@@ -218,7 +228,7 @@ func (m *qmat) matmul(x []float32, rows, t int) []float32 {
 		}
 		xsum[r] = sum
 	}
-	out := make([]float32, rows*m.n)
+	out := dst[:rows*m.n]
 	groups := (m.n + 3) / 4
 	parallel(t, groups, func(g0, g1 int) {
 		var acc [4]int32
@@ -295,7 +305,13 @@ func layerNorm(x []float32, rows int, w, b []float32) {
 // maxPos tokens with its <s> and </s>: [len(ids), labels], read over procs
 // goroutines.
 func (nt *net) logits(ids []int, procs int) []float32 {
-	return nt.encode(nt.embed(ids, 0), len(ids), procs)
+	return nt.logitsContext(context.Background(), ids, procs)
+}
+func (nt *net) logitsContext(ctx context.Context, ids []int, procs int) []float32 {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return nt.encode(ctx, nt.embed(ids, 0), len(ids), procs)
 }
 
 // embed is the layer-normed embeddings of ids, [len(ids), hidden], in a
@@ -322,9 +338,12 @@ func (nt *net) embedIn(x []float32, ids []int) []float32 {
 
 // encode is the classifier's scores for embeddings x of n tokens, over
 // procs goroutines.
-func (nt *net) encode(x []float32, n, procs int) []float32 {
-	x = nt.hidden(x, n, procs)
-	out := nt.cls.matmul(x, n, procs)
+func (nt *net) encode(ctx context.Context, x []float32, n, procs int) []float32 {
+	x = nt.hidden(ctx, x, n, procs)
+	if x == nil {
+		return nil
+	}
+	out := nt.cls.matmul(x, make([]float32, n*nt.labels), nil, n, procs)
 	for t := 0; t < n; t++ {
 		row := out[t*nt.labels : t*nt.labels+nt.labels]
 		for i := range row {
@@ -336,26 +355,43 @@ func (nt *net) encode(x []float32, n, procs int) []float32 {
 
 // hidden is the encoder's last hidden state for embeddings x of n tokens,
 // [n, hidden], over procs goroutines.
-func (nt *net) hidden(x []float32, n, procs int) []float32 {
+func (nt *net) hidden(request context.Context, x []float32, n, procs int) []float32 {
+	// These buffers belong to just this window. Attention consumes qkv
+	// before the same space is used for h. Each parallel step joins all
+	// workers before its buffers are reused in the next step.
+	rows := paddedRows(n)
+	var q16 []int16
+	if packedMatmul != nil {
+		q16 = make([]int16, rows*inter)
+	}
+	wide := make([]float32, rows*inter)
+	attn := make([]float32, rows*hidden)
+	next := make([]float32, rows*hidden)
+	ctx := make([]float32, n*hidden)
+	v := make([]float32, n*hidden)
+	kt := make([]float32, ((n+15)&^15)*hidden)
 	for i := range nt.layers {
+		if request.Err() != nil {
+			return nil
+		}
 		l := &nt.layers[i]
-		qkv := l.qkv.matmul(x, n, procs)
+		qkv := l.qkv.matmul(x, wide, q16, n, procs)
 		for t := 0; t < n; t++ {
 			row := qkv[t*3*hidden : t*3*hidden+3*hidden]
 			for i, b := range l.qkvBias {
 				row[i] += b
 			}
 		}
-		ctx := attention(qkv, n, procs)
-		a := l.attnOut.matmul(ctx, n, procs)
+		attention(qkv, kt, v, ctx, n, procs)
+		a := l.attnOut.matmul(ctx, attn, q16, n, procs)
 		skipNorm(a, x, n, l.attnBias, l.ln1w, l.ln1b)
 		x = a
-		h := l.up.matmul(x, n, procs)
+		h := l.up.matmul(x, wide, q16, n, procs)
 		for t := 0; t < n; t++ {
 			row := h[t*inter : t*inter+inter]
 			geluRow(row, l.upBias, l.smooth)
 		}
-		o := l.down.matmul(h, n, procs)
+		o := l.down.matmul(h, next, q16, n, procs)
 		skipNorm(o, x, n, l.downBias, l.ln2w, l.ln2b)
 		x = o
 	}
@@ -377,22 +413,17 @@ func skipNorm(out, skip []float32, rows int, bias, w, b []float32) {
 // attention is the self-attention of qkv [n, 3*hidden] (Q, K, V side by
 // side, each head's 32 columns together), every token seeing every other.
 // It runs over procs goroutines.
-func attention(qkv []float32, n, procs int) []float32 {
+func attention(qkv, kt, v, ctx []float32, n, procs int) {
 	const d = hidden / heads
 	scale := float32(1 / math.Sqrt(d))
-	ctx := make([]float32, n*hidden)
-	// Each head's q and v laid out [n][d], and its k transposed, [d][np]
+	// Each head's v laid out [n][d], and its k transposed, [d][np]
 	// with np = n rounded up to 16 (the rest zero), so the kernels read
 	// contiguous rows.
 	np := (n + 15) &^ 15
-	q := make([]float32, heads*n*d)
-	kt := make([]float32, heads*d*np)
-	v := make([]float32, heads*n*d)
 	for t := 0; t < n; t++ {
 		row := qkv[t*3*hidden : t*3*hidden+3*hidden]
 		for h := 0; h < heads; h++ {
 			o := (h*n + t) * d
-			copy(q[o:o+d], row[h*d:h*d+d])
 			copy(v[o:o+d], row[2*hidden+h*d:2*hidden+h*d+d])
 			for i, x := range row[hidden+h*d : hidden+h*d+d] {
 				kt[(h*d+i)*np+t] = x
@@ -404,7 +435,8 @@ func attention(qkv []float32, n, procs int) []float32 {
 		var qs, c [d]float32
 		for j := a; j < b; j++ {
 			h, t := j/n, j%n
-			for i, x := range q[(h*n+t)*d : (h*n+t)*d+d] {
+			start := t*3*hidden + h*d
+			for i, x := range qkv[start : start+d] {
 				qs[i] = x * scale
 			}
 			scores(&qs, kt[h*d*np:(h+1)*d*np], p)
@@ -424,5 +456,4 @@ func attention(qkv []float32, n, procs int) []float32 {
 			copy(ctx[t*hidden+h*d:t*hidden+h*d+d], c[:])
 		}
 	})
-	return ctx
 }

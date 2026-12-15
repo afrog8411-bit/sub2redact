@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func expectPrivacyPolicies(t *testing.T, count int) {
+func expectPrivacyPolicies(t *testing.T, count int) sqlmock.Sqlmock {
 	t.Helper()
 	db, m, err := sqlmock.New()
 	require.NoError(t, err)
@@ -21,6 +21,7 @@ func expectPrivacyPolicies(t *testing.T, count int) {
 	}
 	stop := privstats.Start(db)
 	t.Cleanup(func() { stop(); require.NoError(t, m.ExpectationsWereMet()); db.Close() })
+	return m
 }
 func TestPrivacyPolicyStoreUnavailable(t *testing.T) {
 	r := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "allowed"), true)
@@ -49,9 +50,9 @@ func TestPrivacyRouteOrder(t *testing.T) {
 	}
 }
 func TestPrivacyRejectsOtherGatewayProtocols(t *testing.T) {
-	expectPrivacyPolicies(t, 3)
+	expectPrivacyPolicies(t, 5)
 	router := newGatewayWithPrivacy(allowlistGroup(service.PlatformOpenAI, true, "only-allowed"), true)
-	for _, path := range []string{"/v1/messages", "/responses", "/backend-api/codex/responses", "/v1beta/models/text:generateContent", "/antigravity/v1/messages"} {
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/messages/count_tokens", "/responses", "/backend-api/codex/responses", "/v1beta/models/text:generateContent", "/antigravity/v1/messages"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"forbidden"}`))
 		req.Header.Set("Content-Type", "application/json")
 		out := httptest.NewRecorder()

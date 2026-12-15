@@ -32,6 +32,8 @@ func privacyProtocol(c *gin.Context) string {
 		return "responses"
 	case "/v1/messages":
 		return "messages"
+	case "/v1/messages/count_tokens", "/messages/count_tokens":
+		return "count_tokens"
 	}
 	return ""
 }
@@ -90,7 +92,8 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			keyID = key.ID
 		}
 		action, count := "blocked", 0
-		defer func() { privstats.Record(userID, protocol, action, count, time.Since(started)) }()
+		family := privacy.ProtocolFamily(protocol)
+		defer func() { privstats.Record(userID, family, action, count, time.Since(started)) }()
 		reject := func(status int, code string) {
 			c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"type": code, "message": code}})
 		}
@@ -105,16 +108,20 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			reject(503, "privacy_unavailable")
 			return
 		}
-		beta := protocol == "messages" && req.URL.RawQuery == "beta=true"
+		beta := family == "messages" && req.URL.RawQuery == "beta=true"
 		if c.ContentType() != "application/json" || (req.URL.RawQuery != "" && !beta) || len(req.Header.Values("Content-Encoding")) > 1 {
 			reject(422, "privacy_unsupported")
+			return
+		}
+		if !protectRequestHeaders(engine, req, userID, keyID) {
+			reject(403, "privacy_blocked")
 			return
 		}
 		if req.ContentLength > privacy.MaxChatBytes {
 			reject(413, "privacy_too_large")
 			return
 		}
-		raw, err := httputil.ReadRequestBodyWithPrealloc(req)
+		raw, err := httputil.ReadRequestBodyWithLimits(req, privacy.MaxChatBytes, privacy.MaxChatBytes)
 		if err != nil {
 			if !RejectRequestBodyReadError(c, "privacy", err) {
 				AbortWithRequestBodyReadFailure(c, "privacy", err)
@@ -167,7 +174,12 @@ func PrivacyWithPolicy(engine *privacy.Engine, resolve PolicyResolver) gin.Handl
 			action = "masked"
 		}
 		state.exchange = x
-		state.writer.Bind(x)
+		// Counting returns usage only. Never restore an echoed marker as text.
+		if protocol == "count_tokens" {
+			state.writer.Bind(&privacy.Exchange{Protocol: protocol})
+		} else {
+			state.writer.Bind(x)
+		}
 		sanitized := x.Body
 		httputil.ReleaseRequestBodyMemory(req.Context(), int64(privacy.MaxChatBytes-len(sanitized)))
 		requestmodel.ResetRequestBody(req, sanitized)

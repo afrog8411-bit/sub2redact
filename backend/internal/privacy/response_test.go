@@ -86,6 +86,13 @@ func TestPrivacyReplyPassthrough(t *testing.T) {
 		w.Header().Set("Content-Encoding", tt.encoding)
 		w.WriteHeader(tt.status)
 		_, err := w.WriteString(body)
+		if tt.encoding != "" {
+			// A protected response cannot bypass validation via compression.
+			require.Error(t, err)
+			require.Error(t, w.Finish())
+			require.Empty(t, r.Body.String())
+			continue
+		}
 		require.NoError(t, err)
 		require.NoError(t, w.Finish())
 		require.Equal(t, body, r.Body.String())

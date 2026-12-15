@@ -68,7 +68,7 @@ type scanner struct {
 	x       *Exchange
 	fields  int
 	scope   []byte
-	detect  func(string) ([]string, error)
+	detect  contextDetector
 	seen    map[string]bool
 	scanned int
 	words   []string
@@ -120,7 +120,7 @@ func (p *scanner) scan(text string) (string, error) {
 		if p.ctx != nil && p.ctx.Err() != nil {
 			return "", ErrUnavailable
 		}
-		values, e := p.detect(text)
+		values, e := p.detect(p.ctx, text)
 		if p.ctx != nil && p.ctx.Err() != nil {
 			return "", ErrUnavailable
 		}
@@ -188,11 +188,14 @@ func (p *scanner) content(c gjson.Result) (string, error) {
 type Engine struct {
 	key    [32]byte
 	words  map[int64][]string
-	detect func(string) ([]string, error)
+	detect contextDetector
 }
 
 func NewEngine(detect func(string) ([]string, error)) *Engine {
-	e := &Engine{detect: detect}
+	e := &Engine{}
+	if detect != nil {
+		e.detect = func(_ context.Context, s string) ([]string, error) { return detect(s) }
+	}
 	rand.Read(e.key[:])
 	return e
 }
@@ -245,7 +248,7 @@ func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body
 	}
 	if userID > 0 && keyID > 0 {
 		h := hmac.New(sha256.New, e.key[:])
-		fmt.Fprintf(h, "privacy-v2/%s/%d/%d/%s/%d", protocol, userID, keyID, mode, version)
+		fmt.Fprintf(h, "privacy-v2/%s/%d/%d/%s/%d", ProtocolFamily(protocol), userID, keyID, mode, version)
 		p.scope = h.Sum(nil)
 	}
 	if err := p.native(protocol, body); err != nil {
