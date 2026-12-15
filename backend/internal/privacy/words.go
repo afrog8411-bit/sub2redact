@@ -1,13 +1,14 @@
 package privacy
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/tidwall/gjson"
 )
 
 // Load once at startup. A policy file never becomes part of the public settings.
@@ -17,35 +18,58 @@ func NewConfiguredEngine(detect func(string) ([]string, error), file string) (*E
 		return e, nil
 	}
 	invalid := errors.New("invalid privacy word list")
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil, invalid
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, invalid
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-	if err != nil || len(raw) > 1<<20 || !utf8.Valid(raw) {
+	if err != nil || len(raw) > 1<<20 || !utf8.Valid(raw) || !gjson.ValidBytes(raw) {
 		return nil, invalid
 	}
-	var entries []struct {
-		UserID int64    `json:"user_id"`
-		Words  []string `json:"words"`
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&entries) != nil || len(entries) == 0 || d.Decode(new(any)) != io.EOF {
+	entries := gjson.ParseBytes(raw)
+	if !entries.IsArray() {
 		return nil, invalid
 	}
-	e.words = make(map[int64][]string, len(entries))
-	for _, entry := range entries {
-		if entry.UserID <= 0 || e.words[entry.UserID] != nil || len(entry.Words) == 0 || len(entry.Words) > 128 {
-			return nil, invalid
+	// A duplicate or case-variant user_id must never reassign a dictionary.
+	// Parse the integer from the original bytes without float64 conversion.
+	e.words = make(map[int64][]string)
+	valid := true
+	entries.ForEach(func(_, entry gjson.Result) bool {
+		fields, err := object(entry)
+		if err != nil || len(fields) != 2 || fields["user_id"].Type != gjson.Number || !fields["words"].IsArray() {
+			valid = false
+			return false
 		}
-		for _, w := range entry.Words {
-			if utf8.RuneCountInString(w) < 2 || len(w) > 128 || strings.TrimSpace(w) != w || strings.Contains(w, markerStart) {
-				return nil, invalid
+		id, err := strconv.ParseInt(fields["user_id"].Raw, 10, 64)
+		if err != nil || id <= 0 || e.words[id] != nil {
+			valid = false
+			return false
+		}
+		var words []string
+		fields["words"].ForEach(func(_, value gjson.Result) bool {
+			w := value.Str
+			if value.Type != gjson.String || len(words) >= 128 || len(w) > 128 || utf8.RuneCountInString(w) < 2 ||
+				strings.TrimSpace(w) != w || strings.Contains(w, markerStart) || strings.ContainsRune(w, utf8.RuneError) {
+				valid = false
+				return false
 			}
+			words = append(words, strings.Clone(w))
+			return true
+		})
+		if !valid || len(words) == 0 {
+			valid = false
+			return false
 		}
-		e.words[entry.UserID] = entry.Words
+		e.words[id] = words
+		return true
+	})
+	if !valid || len(e.words) == 0 {
+		return nil, invalid
 	}
 	return e, nil
 }
