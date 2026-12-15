@@ -1,0 +1,23 @@
+{
+  "schema": "sub2redact-windows-setup-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T06:56:55.004725+00:00",
+  "executable_sha256": "02f818ccf8de39f73be491c72fbefd34707402b1ee43fa070c040c68e76fd662",
+  "wizard": "chromium-headless-shell",
+  "browser_version": "153.0.8010.12",
+  "postgres": 16,
+  "redis": true,
+  "automatic_restart": true,
+  "loopback_only": true,
+  "health_checks": 2,
+  "admin_logins": 2,
+  "reinstall_statuses": [
+    404,
+    404
+  ],
+  "receipt_matches": 2,
+  "generated_key_stable": true,
+  "config_stable": true,
+  "lock_stable": true,
+  "cleanup": true
+}

@@ -12,7 +12,8 @@ builds:
     main: ./cmd/server
     binary: sub2api
     flags:
-      - -tags=embed
+      - -trimpath
+      - -tags=embed,timetzdata
     env:
       - CGO_ENABLED=0
     goos:

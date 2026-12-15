@@ -1,0 +1,21 @@
+{
+  "schema": "sub2redact-prompt-store-v2",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T05:44:27.395960+00:00",
+  "audit_test_sha256": "43d2fa820cfd4debd111accd75b7ab86ad913793590b35783486eec7a8cd61e3",
+  "risk_test_sha256": "b698972e1083a2a33f4b6a450837ac1bce0250704802304a64cb22fc4560481c",
+  "checks": 4,
+  "sync_event": true,
+  "async_event": true,
+  "ephemeral_queue_encrypted": true,
+  "keyed_risk_fingerprint": true,
+  "plain_digest_absent": true,
+  "cross_job_rejected": true,
+  "ttl_checked": true,
+  "storage": [
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "markers_absent": true
+}

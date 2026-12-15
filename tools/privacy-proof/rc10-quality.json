@@ -1,0 +1,655 @@
+{
+  "schema": "sub2redact-quality-v1",
+  "environment": "isolated_synthetic",
+  "observation": "pre_forward_body_and_request_local_restoration",
+  "corpus_file_sha256": "bda5bc02fff1b3bffe3d554acd1c72e666401a6ce8b952cb216de8387396ae67",
+  "initial": {
+    "standard": {
+      "local_model": false,
+      "passed": false,
+      "groups": {
+        "phone": {
+          "families": 16,
+          "n": 256,
+          "predictions": 208,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 48,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 208,
+          "fp": 0,
+          "missed": 48,
+          "precision_ci95_percent": [
+            98.187,
+            100
+          ],
+          "recall_ci95_percent": [
+            76.02,
+            85.556
+          ],
+          "passed": false
+        },
+        "name": {
+          "families": 16,
+          "n": 256,
+          "predictions": 173,
+          "blocked": 0,
+          "boundary": 17,
+          "full_leak": 99,
+          "partial_leak": 1,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 156,
+          "fp": 17,
+          "missed": 100,
+          "precision_ci95_percent": [
+            84.827,
+            93.774
+          ],
+          "recall_ci95_percent": [
+            54.841,
+            66.71
+          ],
+          "passed": false
+        },
+        "address": {
+          "families": 16,
+          "n": 256,
+          "predictions": 208,
+          "blocked": 0,
+          "boundary": 102,
+          "full_leak": 48,
+          "partial_leak": 96,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 106,
+          "fp": 102,
+          "missed": 150,
+          "precision_ci95_percent": [
+            44.212,
+            57.676
+          ],
+          "recall_ci95_percent": [
+            35.543,
+            47.524
+          ],
+          "passed": false
+        },
+        "email": {
+          "families": 16,
+          "n": 256,
+          "predictions": 264,
+          "blocked": 0,
+          "boundary": 8,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 8,
+          "missed": 0,
+          "precision_ci95_percent": [
+            94.135,
+            98.457
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "negative": {
+          "families": 40,
+          "n": 640,
+          "predictions": 0,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "changed_or_blocked": 0,
+          "error_ci95_percent": [
+            0,
+            0.597
+          ],
+          "passed": true
+        },
+        "credential": {
+          "families": 10,
+          "n": 160,
+          "predictions": 0,
+          "blocked": 160,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "block_ci95_percent": [
+            97.655,
+            100
+          ],
+          "passed": true
+        }
+      }
+    },
+    "enhanced": {
+      "local_model": true,
+      "passed": false,
+      "groups": {
+        "phone": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "name": {
+          "families": 16,
+          "n": 256,
+          "predictions": 270,
+          "blocked": 0,
+          "boundary": 16,
+          "full_leak": 2,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 254,
+          "fp": 16,
+          "missed": 2,
+          "precision_ci95_percent": [
+            90.592,
+            96.32
+          ],
+          "recall_ci95_percent": [
+            97.197,
+            99.785
+          ],
+          "passed": false
+        },
+        "address": {
+          "families": 16,
+          "n": 256,
+          "predictions": 273,
+          "blocked": 0,
+          "boundary": 29,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 244,
+          "fp": 29,
+          "missed": 12,
+          "precision_ci95_percent": [
+            85.16,
+            92.501
+          ],
+          "recall_ci95_percent": [
+            91.987,
+            97.299
+          ],
+          "passed": false
+        },
+        "email": {
+          "families": 16,
+          "n": 256,
+          "predictions": 264,
+          "blocked": 0,
+          "boundary": 8,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 8,
+          "missed": 0,
+          "precision_ci95_percent": [
+            94.135,
+            98.457
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "negative": {
+          "families": 40,
+          "n": 640,
+          "predictions": 0,
+          "blocked": 6,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "changed_or_blocked": 6,
+          "error_ci95_percent": [
+            0.43,
+            2.03
+          ],
+          "passed": true
+        },
+        "credential": {
+          "families": 10,
+          "n": 160,
+          "predictions": 0,
+          "blocked": 160,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "block_ci95_percent": [
+            97.655,
+            100
+          ],
+          "passed": true
+        }
+      }
+    }
+  },
+  "corpus_digest": "914ee8868719bb901231319edf6bb3536186704dbf84d32186bdfdbe142b4c13",
+  "regression": {
+    "standard": {
+      "local_model": false,
+      "passed": true,
+      "groups": {
+        "phone": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "name": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "address": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "email": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "negative": {
+          "families": 40,
+          "n": 640,
+          "predictions": 0,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "changed_or_blocked": 0,
+          "error_ci95_percent": [
+            0,
+            0.597
+          ],
+          "passed": true
+        },
+        "credential": {
+          "families": 10,
+          "n": 160,
+          "predictions": 0,
+          "blocked": 160,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "block_ci95_percent": [
+            97.655,
+            100
+          ],
+          "passed": true
+        }
+      }
+    },
+    "enhanced": {
+      "local_model": true,
+      "passed": true,
+      "groups": {
+        "phone": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "name": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "address": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "email": {
+          "families": 16,
+          "n": 256,
+          "predictions": 256,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "exact": 256,
+          "fp": 0,
+          "missed": 0,
+          "precision_ci95_percent": [
+            98.522,
+            100
+          ],
+          "recall_ci95_percent": [
+            98.522,
+            100
+          ],
+          "passed": true
+        },
+        "negative": {
+          "families": 40,
+          "n": 640,
+          "predictions": 0,
+          "blocked": 0,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "changed_or_blocked": 0,
+          "error_ci95_percent": [
+            0,
+            0.597
+          ],
+          "passed": true
+        },
+        "credential": {
+          "families": 10,
+          "n": 160,
+          "predictions": 0,
+          "blocked": 160,
+          "boundary": 0,
+          "full_leak": 0,
+          "partial_leak": 0,
+          "invalid": 0,
+          "restore_errors": 0,
+          "retained": 0,
+          "unavailable": 0,
+          "unsupported": 0,
+          "other_errors": 0,
+          "panics": 0,
+          "block_ci95_percent": [
+            97.655,
+            100
+          ],
+          "passed": true
+        }
+      }
+    }
+  }
+}

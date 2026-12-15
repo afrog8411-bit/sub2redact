@@ -9,7 +9,7 @@
 | 管理自己的密钥 | 登录后从 `/keys` 进入对应密钥，或从 `/privacy` 查看本人七天统计及保护模式。 |
 | 查看站长承诺和运行摘要 | `/privacy-proof` 展示服务端自报信息、历史隔离验单及本地脱敏工具下载入口。 |
 | 接入客户端 | [支持范围](tools/privacy-proof/client-matrix.md) 包含 Codex、Claude Code 与 [Cursor 验收边界](tools/privacy-proof/cursor-compatibility.md)。 |
-| 安装或升级 | [独立构建、部署与回滚](tools/privacy-proof/chat-pilot.md)。必须使用本分支的镜像和固定加密密钥。 |
+| 安装或升级 | [运行包安装说明](tools/privacy-proof/RELEASE.md) · [从源码构建、部署与回滚](tools/privacy-proof/chat-pilot.md)。必须使用本分支的镜像和固定加密密钥。 |
 | 核验结果 | [开发与交付记录](docs/DEVELOPMENT_PROGRESS.md) · [质量](tools/privacy-proof/quality.md) · [性能](tools/privacy-proof/performance.md) · [留存检查](tools/privacy-proof/retention-matrix.md) |
 
 受保护请求只开放已适配的文本、受限工具结构、受限 JSON Schema 和计数路径。图片、附件、隐式历史和未知生成协议会被拒绝。增强模式每请求最多扫描 8 KiB、64 个不同字段，面向短文本。超限或检测不可用时不会降级成原文转发。

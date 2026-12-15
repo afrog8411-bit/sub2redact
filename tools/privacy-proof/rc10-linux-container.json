@@ -1,0 +1,100 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "build": {
+    "commit": "5078bf89f307a023c0d79377a8f26f2e3cbf7209",
+    "binary_checked": true,
+    "receipt_match": false,
+    "tested_utc": ""
+  },
+  "stable_key_guard": true,
+  "browser": null,
+  "programming": {
+    "interleaved_tools": 2,
+    "turns": 2,
+    "usage_rows": 2,
+    "mismatched_denied": 8,
+    "restored": true
+  },
+  "output_check": {
+    "structured": true,
+    "blocked_enum": true,
+    "error_sanitized": true,
+    "usage_delta": 2
+  },
+  "responses_ws": {
+    "aliases": 3,
+    "successful_turns": 6,
+    "denied": 6,
+    "local_counts": 3,
+    "denied_counts": 6,
+    "usage_delta": 6
+  },
+  "application_log_parts": 1,
+  "metadata_checked": true,
+  "count_tokens": {
+    "forwarded": 2,
+    "denied": 4,
+    "usage_delta": 0
+  },
+  "compressed_retry": true,
+  "container_image": "sha256:752b64a8029deb4ca26e0e17c8d088cf3175d36bf844712762bc7532f2ecad5e",
+  "release_image": true,
+  "backup": {
+    "migrations": 310,
+    "usage": 31,
+    "policies": 1,
+    "stats_rows": 4,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": null,
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T06:15:12.597676+00:00",
+  "executable_sha256": "5476ce567d86ee372fe5c35e872ee7faa487ce12fa422e7acc9bc131b2090eb0",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "rate_limit_retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": null
+}

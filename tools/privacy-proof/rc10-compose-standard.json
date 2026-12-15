@@ -1,0 +1,17 @@
+{
+  "schema": "sub2redact-compose-v1",
+  "image": "sha256:752b64a8029deb4ca26e0e17c8d088cf3175d36bf844712762bc7532f2ecad5e",
+  "commit": "5078bf89f307a023c0d79377a8f26f2e3cbf7209",
+  "executable_sha256": "5476ce567d86ee372fe5c35e872ee7faa487ce12fa422e7acc9bc131b2090eb0",
+  "auto_setup": true,
+  "postgres_major": 18,
+  "redis": true,
+  "health": true,
+  "receipt_match": true,
+  "public_page": true,
+  "policy_persisted": true,
+  "same_volumes": true,
+  "model": false,
+  "words": false,
+  "cleanup": true
+}

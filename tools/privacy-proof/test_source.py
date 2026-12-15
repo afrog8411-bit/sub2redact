@@ -47,3 +47,17 @@ class SourceCheck(unittest.TestCase):
         self.exe.write_bytes(b'other')
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_portable_windows_flags(self):
+        payload=json.loads(self.receipt.read_bytes())
+        payload['stable_key_guard']=True
+        self.receipt.write_text(json.dumps(payload))
+        info=(b'\tbuild\tvcs.revision='+b'a'*40+b'\n\tbuild\tvcs.modified=false\n'
+              b'\tbuild\tGOOS=windows\n\tbuild\t-trimpath=true\n\tbuild\t-tags=embed,timetzdata\n')
+        with patch('verify_source.subprocess.check_output',return_value=info):
+            self.assertEqual(verify_source(self.exe,self.src,self.receipt),'a'*40)
+        for flag in [b'-trimpath=true',b',timetzdata',b'embed,']:
+            with self.subTest(flag=flag),patch('verify_source.subprocess.check_output',
+                                               return_value=info.replace(flag,b'')):
+                with self.assertRaises(ValueError):
+                    verify_source(self.exe,self.src,self.receipt)

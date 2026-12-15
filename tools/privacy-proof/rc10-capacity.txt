@@ -1,0 +1,119 @@
+=== RUN   TestPrivacyHTTPCapacity
+=== RUN   TestPrivacyHTTPCapacity/1KiB/1/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/1/direct n=104 p50=0.000ms p95=0.522ms p99=0.531ms first50=0.000ms first95=0.522ms first99=0.526ms req/s=13278.9 alloc=14.1KiB/req endHeap=5.8MiB zeroTicks=89
+=== RUN   TestPrivacyHTTPCapacity/1KiB/1/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/1/cold n=104 p50=0.000ms p95=1.000ms p99=1.001ms first50=0.000ms first95=1.000ms first99=1.001ms req/s=2783.4 alloc=42.3KiB/req endHeap=5.3MiB zeroTicks=61
+=== RUN   TestPrivacyHTTPCapacity/1KiB/1/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/1/warm n=104 p50=0.000ms p95=1.000ms p99=1.001ms first50=0.000ms first95=1.000ms first99=1.001ms req/s=3371.5 alloc=35.8KiB/req endHeap=8.6MiB zeroTicks=72
+=== RUN   TestPrivacyHTTPCapacity/1KiB/4/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/4/direct n=104 p50=0.000ms p95=0.997ms p99=0.999ms first50=0.000ms first95=0.997ms first99=0.999ms req/s=52104.2 alloc=14.2KiB/req endHeap=6.4MiB zeroTicks=97
+=== RUN   TestPrivacyHTTPCapacity/1KiB/4/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/4/cold n=104 p50=0.000ms p95=1.000ms p99=1.568ms first50=0.000ms first95=1.000ms first99=1.568ms req/s=8787.9 alloc=40.4KiB/req endHeap=8.8MiB zeroTicks=59
+=== RUN   TestPrivacyHTTPCapacity/1KiB/4/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/4/warm n=104 p50=0.000ms p95=1.000ms p99=1.002ms first50=0.000ms first95=1.000ms first99=1.002ms req/s=10399.2 alloc=40.7KiB/req endHeap=5.2MiB zeroTicks=68
+=== RUN   TestPrivacyHTTPCapacity/1KiB/8/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/8/direct n=104 p50=0.000ms p95=1.000ms p99=1.000ms first50=0.000ms first95=1.000ms first99=1.000ms req/s=34726.9 alloc=16.1KiB/req endHeap=6.5MiB zeroTicks=86
+=== RUN   TestPrivacyHTTPCapacity/1KiB/8/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/8/cold n=104 p50=1.000ms p95=1.997ms p99=2.002ms first50=1.000ms first95=1.997ms first99=2.002ms req/s=7799.0 alloc=42.8KiB/req endHeap=5.4MiB zeroTicks=31
+=== RUN   TestPrivacyHTTPCapacity/1KiB/8/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/1KiB/8/warm n=104 p50=0.991ms p95=1.991ms p99=2.991ms first50=0.991ms first95=1.991ms first99=2.991ms req/s=11547.0 alloc=36.5KiB/req endHeap=8.9MiB zeroTicks=44
+=== RUN   TestPrivacyHTTPCapacity/4KiB/1/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/1/direct n=104 p50=0.000ms p95=1.000ms p99=1.001ms first50=0.000ms first95=1.000ms first99=1.001ms req/s=12999.8 alloc=22.5KiB/req endHeap=7.1MiB zeroTicks=96
+=== RUN   TestPrivacyHTTPCapacity/4KiB/1/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/1/cold n=104 p50=0.581ms p95=1.001ms p99=1.001ms first50=0.547ms first95=1.001ms first99=1.001ms req/s=1962.6 alloc=66.5KiB/req endHeap=7.6MiB zeroTicks=50
+=== RUN   TestPrivacyHTTPCapacity/4KiB/1/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/1/warm n=104 p50=0.000ms p95=1.001ms p99=1.002ms first50=0.000ms first95=1.001ms first99=1.002ms req/s=2845.1 alloc=55.6KiB/req endHeap=6.1MiB zeroTicks=68
+=== RUN   TestPrivacyHTTPCapacity/4KiB/4/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/4/direct n=104 p50=0.000ms p95=1.000ms p99=1.001ms first50=0.000ms first95=1.000ms first99=1.001ms req/s=34730.3 alloc=22.3KiB/req endHeap=7.5MiB zeroTicks=93
+=== RUN   TestPrivacyHTTPCapacity/4KiB/4/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/4/cold n=104 p50=0.997ms p95=1.755ms p99=1.987ms first50=0.997ms first95=1.755ms first99=1.987ms req/s=5130.0 alloc=68.9KiB/req endHeap=7.3MiB zeroTicks=35
+=== RUN   TestPrivacyHTTPCapacity/4KiB/4/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/4/warm n=104 p50=0.000ms p95=1.414ms p99=1.988ms first50=0.000ms first95=1.414ms first99=1.519ms req/s=6886.5 alloc=57.4KiB/req endHeap=6.2MiB zeroTicks=55
+=== RUN   TestPrivacyHTTPCapacity/4KiB/8/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/8/direct n=104 p50=0.000ms p95=0.538ms p99=1.089ms first50=0.000ms first95=0.538ms first99=1.089ms req/s=28260.9 alloc=23.5KiB/req endHeap=7.8MiB zeroTicks=63
+=== RUN   TestPrivacyHTTPCapacity/4KiB/8/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/8/cold n=104 p50=1.059ms p95=3.227ms p99=4.003ms first50=1.059ms first95=3.227ms first99=4.003ms req/s=4733.6 alloc=68.4KiB/req endHeap=7.7MiB zeroTicks=6
+=== RUN   TestPrivacyHTTPCapacity/4KiB/8/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/4KiB/8/warm n=104 p50=1.000ms p95=2.062ms p99=3.001ms first50=1.000ms first95=2.062ms first99=3.001ms req/s=6476.7 alloc=58.3KiB/req endHeap=6.5MiB zeroTicks=18
+=== RUN   TestPrivacyHTTPCapacity/32KiB/1/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/1/direct n=104 p50=0.000ms p95=1.000ms p99=1.001ms first50=0.000ms first95=1.000ms first99=1.001ms req/s=5994.9 alloc=123.1KiB/req endHeap=14.6MiB zeroTicks=83
+=== RUN   TestPrivacyHTTPCapacity/32KiB/1/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/1/cold n=104 p50=2.001ms p95=3.499ms p99=4.002ms first50=2.001ms first95=3.460ms first99=4.002ms req/s=414.1 alloc=338.8KiB/req endHeap=12.7MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/32KiB/1/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/1/warm n=104 p50=1.000ms p95=1.002ms p99=1.228ms first50=1.000ms first95=1.001ms first99=1.136ms req/s=1280.1 alloc=277.7KiB/req endHeap=11.6MiB zeroTicks=23
+=== RUN   TestPrivacyHTTPCapacity/32KiB/4/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/4/direct n=104 p50=0.000ms p95=1.001ms p99=1.001ms first50=0.000ms first95=1.001ms first99=1.001ms req/s=17328.1 alloc=124.6KiB/req endHeap=13.1MiB zeroTicks=83
+=== RUN   TestPrivacyHTTPCapacity/32KiB/4/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/4/cold n=104 p50=3.001ms p95=7.049ms p99=8.510ms first50=3.001ms first95=7.049ms first99=8.510ms req/s=1062.3 alloc=338.7KiB/req endHeap=18.3MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/32KiB/4/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/4/warm n=104 p50=1.000ms p95=2.561ms p99=3.001ms first50=1.000ms first95=2.561ms first99=3.001ms req/s=2964.9 alloc=274.8KiB/req endHeap=10.1MiB zeroTicks=8
+=== RUN   TestPrivacyHTTPCapacity/32KiB/8/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/8/direct n=104 p50=0.522ms p95=1.039ms p99=1.955ms first50=0.000ms first95=1.039ms first99=1.039ms req/s=15967.6 alloc=125.3KiB/req endHeap=15.4MiB zeroTicks=52
+=== RUN   TestPrivacyHTTPCapacity/32KiB/8/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/8/cold n=104 p50=6.487ms p95=14.569ms p99=18.084ms first50=6.487ms first95=14.569ms first99=18.084ms req/s=994.7 alloc=342.2KiB/req endHeap=12.3MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/32KiB/8/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/32KiB/8/warm n=104 p50=2.003ms p95=5.002ms p99=6.005ms first50=2.001ms first95=5.002ms first99=6.005ms req/s=3008.7 alloc=271.1KiB/req endHeap=20.2MiB zeroTicks=6
+=== RUN   TestPrivacyHTTPCapacity/128KiB/1/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/1/direct n=104 p50=0.000ms p95=1.001ms p99=1.003ms first50=0.000ms first95=1.001ms first99=1.003ms req/s=3663.9 alloc=339.8KiB/req endHeap=22.1MiB zeroTicks=72
+=== RUN   TestPrivacyHTTPCapacity/128KiB/1/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/1/cold n=104 p50=8.045ms p95=9.627ms p99=11.109ms first50=8.022ms first95=9.533ms first99=11.109ms req/s=119.2 alloc=1133.2KiB/req endHeap=27.4MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/128KiB/1/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/1/warm n=104 p50=2.000ms p95=2.999ms p99=3.239ms first50=2.000ms first95=2.999ms first99=3.020ms req/s=505.8 alloc=877.0KiB/req endHeap=23.2MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/128KiB/4/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/4/direct n=104 p50=0.999ms p95=2.001ms p99=3.002ms first50=0.999ms first95=2.001ms first99=3.002ms req/s=4952.3 alloc=340.3KiB/req endHeap=26.3MiB zeroTicks=37
+=== RUN   TestPrivacyHTTPCapacity/128KiB/4/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/4/cold n=104 p50=12.000ms p95=24.998ms p99=33.000ms first50=11.999ms first95=24.998ms first99=33.000ms req/s=269.8 alloc=1136.3KiB/req endHeap=39.2MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/128KiB/4/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/4/warm n=104 p50=2.527ms p95=5.511ms p99=5.853ms first50=2.524ms first95=5.015ms first99=5.596ms req/s=1230.4 alloc=878.3KiB/req endHeap=33.2MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/128KiB/8/direct
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/8/direct n=104 p50=0.999ms p95=1.959ms p99=2.003ms first50=0.999ms first95=1.959ms first99=2.003ms req/s=8892.1 alloc=341.7KiB/req endHeap=40.5MiB zeroTicks=29
+=== RUN   TestPrivacyHTTPCapacity/128KiB/8/cold
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/8/cold n=104 p50=25.312ms p95=50.821ms p99=59.000ms first50=25.041ms first95=49.519ms first99=59.000ms req/s=276.8 alloc=1136.1KiB/req endHeap=22.7MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/128KiB/8/warm
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/128KiB/8/warm n=104 p50=5.001ms p95=11.000ms p99=13.033ms first50=5.001ms first95=11.000ms first99=13.033ms req/s=1356.8 alloc=879.1KiB/req endHeap=29.9MiB zeroTicks=0
+=== RUN   TestPrivacyHTTPCapacity/enhanced
+    privacy_capacity_test.go:177: TestPrivacyHTTPCapacity/enhanced n=104 p50=96.200ms p95=104.413ms p99=107.372ms first50=96.200ms first95=104.413ms first99=107.372ms req/s=10.3 alloc=6891.3KiB/req endHeap=69.4MiB zeroTicks=0
+--- PASS: TestPrivacyHTTPCapacity (13.51s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/1/direct (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/1/cold (0.04s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/1/warm (0.03s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/4/direct (0.00s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/4/cold (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/4/warm (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/8/direct (0.00s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/8/cold (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/1KiB/8/warm (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/1/direct (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/1/cold (0.06s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/1/warm (0.04s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/4/direct (0.00s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/4/cold (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/4/warm (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/8/direct (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/8/cold (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/4KiB/8/warm (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/1/direct (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/1/cold (0.26s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/1/warm (0.09s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/4/direct (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/4/cold (0.10s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/4/warm (0.04s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/8/direct (0.01s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/8/cold (0.11s)
+    --- PASS: TestPrivacyHTTPCapacity/32KiB/8/warm (0.04s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/1/direct (0.04s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/1/cold (0.89s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/1/warm (0.22s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/4/direct (0.03s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/4/cold (0.41s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/4/warm (0.10s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/8/direct (0.02s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/8/cold (0.39s)
+    --- PASS: TestPrivacyHTTPCapacity/128KiB/8/warm (0.09s)
+    --- PASS: TestPrivacyHTTPCapacity/enhanced (10.29s)
+=== RUN   TestPrivacyModelBurst
+    privacy_capacity_test.go:278: HTTP 200 n=52 p50=1.1310302s p95=1.1556089s p99=1.2631358s
+    privacy_capacity_test.go:278: HTTP 503 n=52 p50=1ms p95=1.1511ms p99=1.8761ms
+--- PASS: TestPrivacyModelBurst (29.71s)
+PASS
+ok  	github.com/Wei-Shaw/sub2api/internal/server/middleware	43.274s

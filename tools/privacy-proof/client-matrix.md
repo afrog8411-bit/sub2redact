@@ -1,5 +1,11 @@
 # 编程客户端兼容性记录
 
+## 5078bf8 的实测范围
+
+[Windows 功能验单](rc10-verified.json) 核验真实 Codex 和 Claude Code 的回环交互，外部推理均由模拟上游替代。三条 WebSocket 路径共 6 次成功、6 次拒绝。Responses 输入计数有 3 次本地估算、6 次拒绝。Messages 计数有 2 次模拟上游请求及 4 次拒绝，没有生成用量。两次 Chat 工具轮次合计记 2 行用量。以下 RC10 中间记录的协议范围仍适用。
+
+没有桌面 CLI 时可设置 `PRIVACY_PROTOCOL_FIXTURES=1`，脚本会单独创建两种平台的合成凭据，走相同的 WebSocket 和计数探测，验单中 CLI 状态仍为 false。需要 Python 3.11 以上及支持同步客户端和 `proxy=None` 的 websockets 包。本次使用 16.1.1。
+
 ## RC10 中间验单，2026-12-15
 
 **Codex CLI 和 Claude Code 已在 Windows 隔离环境跑通下列流程。Cursor 实机待验。** 两个命令行客户端连接本地网关，模拟上游按脚本返回文本和工具指令。数据库和 Redis 使用真实服务。下表中的用量指测试库新增记录，未核验付费供应商账单。

@@ -1,0 +1,36 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -52,6 +52,7 @@
+ # cross-compile to the target arch below. The binary is CGO_ENABLED=0, so this
+ # is a clean pure-Go cross-compile — no QEMU emulation of go mod download / go
+ # build (emulated networking here was dropping module fetches with EOF).
++FROM scratch AS build-apk
+ FROM --platform=${BUILDPLATFORM} ${GOLANG_IMAGE} AS backend-builder
+
+ ARG GOPROXY
+@@ -64,7 +65,7 @@
+ ENV GOSUMDB=${GOSUMDB}
+
+ # Install build dependencies
+-RUN apk add --no-cache git ca-certificates tzdata
++RUN --mount=type=bind,from=build-apk,target=/run/mirror,ro apk add --no-cache --no-network --repositories-file /dev/null --repository /run/mirror/main git ca-certificates tzdata
+
+ WORKDIR /app/backend
+
+@@ -110,6 +111,7 @@
+ # -----------------------------------------------------------------------------
+ # Stage 4: Final Runtime Image
+ # -----------------------------------------------------------------------------
++FROM scratch AS runtime-apk
+ FROM ${ALPINE_IMAGE}
+
+ # Labels
+@@ -121,7 +123,7 @@
+ LABEL org.opencontainers.image.source="https://github.com/afrog8411-bit/sub2redact"
+
+ # Install runtime dependencies
+-RUN apk add --no-cache \
++RUN --mount=type=bind,from=runtime-apk,target=/run/mirror,ro apk add --no-cache --no-network --repositories-file /dev/null --repository /run/mirror/main \
+     ca-certificates \
+     tzdata \
+     su-exec \

@@ -1,0 +1,201 @@
+{
+  "schema": "sub2redact-rejected-trial-v1",
+  "environment": "isolated_synthetic",
+  "qualified": false,
+  "commit": "5078bf89f307a023c0d79377a8f26f2e3cbf7209",
+  "tested_utc": "2026-12-15T06:39:31.763638+00:00",
+  "executable_sha256": "fac176e51b6e89ba4a8295aafafa1b01543a566c361d97e18c0520771c6c1c20",
+  "failure": "control probes",
+  "overlapping_build": true,
+  "pre_trimpath": true,
+  "soak": {
+    "seconds": 1800.03,
+    "forwarded": 3498,
+    "denied": 98,
+    "usage": 3498,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 150.23,
+        "peak_mib": 150.23
+      },
+      {
+        "current_mib": 170.73,
+        "peak_mib": 170.73
+      },
+      {
+        "current_mib": 183.19,
+        "peak_mib": 183.19
+      },
+      {
+        "current_mib": 184.0,
+        "peak_mib": 184.01
+      },
+      {
+        "current_mib": 184.07,
+        "peak_mib": 184.08
+      },
+      {
+        "current_mib": 184.18,
+        "peak_mib": 184.18
+      },
+      {
+        "current_mib": 184.24,
+        "peak_mib": 184.24
+      },
+      {
+        "current_mib": 184.27,
+        "peak_mib": 184.27
+      },
+      {
+        "current_mib": 184.3,
+        "peak_mib": 184.3
+      },
+      {
+        "current_mib": 184.3,
+        "peak_mib": 184.3
+      },
+      {
+        "current_mib": 185.34,
+        "peak_mib": 185.35
+      },
+      {
+        "current_mib": 185.38,
+        "peak_mib": 185.38
+      },
+      {
+        "current_mib": 151.93,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 151.98,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.04,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.06,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.06,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.07,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.07,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.07,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.1,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.1,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.11,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.52,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.59,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.59,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.6,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.6,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.61,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.61,
+        "peak_mib": 185.41
+      },
+      {
+        "current_mib": 152.61,
+        "peak_mib": 185.41
+      }
+    ],
+    "p95_ms": {
+      "1": 105.356,
+      "4": 91.307,
+      "32": 127.439,
+      "128": 153.291
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 102.468,
+        "4": 88.79,
+        "32": 123.481,
+        "128": 144.201
+      },
+      "mock": {
+        "1": 0.467,
+        "4": 0.493,
+        "32": 0.779,
+        "128": 1.855
+      },
+      "after_mock": {
+        "1": 2.302,
+        "4": 2.211,
+        "32": 3.949,
+        "128": 6.5
+      }
+    },
+    "control": {
+      "samples": 3523,
+      "errors": 0,
+      "max_interval_ms": 714.59,
+      "max_echo_ms": 208.69,
+      "gateway": {
+        "samples": 895,
+        "errors": 0,
+        "max_ms": 57.88
+      },
+      "redis": {
+        "samples": 864,
+        "errors": 15,
+        "max_ms": 327.05
+      },
+      "postgres": {
+        "samples": 861,
+        "errors": 16,
+        "max_ms": 703.74
+      }
+    }
+  },
+  "backup": {
+    "migrations": 310,
+    "usage": 3529,
+    "policies": 1,
+    "stats_rows": 4,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "markers_absent": true
+}

@@ -1,5 +1,30 @@
 # Sub2Redact 候选版交付与验收
 
+## RC10 候选源码 · 5078bf8
+
+[受测提交](https://github.com/afrog8411-bit/sub2redact/commit/5078bf89f307a023c0d79377a8f26f2e3cbf7209) 位于 `dev/privacy-boundary-m0`。Git 远端回读已确认。发布源码、运行包和验收记录分开核对，后续文档提交不会改变受测程序的提交号。未合入主分支，未连接生产或付费模型。
+
+| 验收项目 | 记录 |
+| --- | --- |
+| Windows 整栈 | [功能验单](../tools/privacy-proof/rc10-verified.json)。310 项迁移，公开程序摘要核对，缺失与格式错误的固定密钥均在启动前拒绝。真实 Codex、Claude Code 连接回环模拟上游。Nginx 七种结果，数据库恢复 48 条用量、1 条显式策略、4 行统计。 |
+| 运行中切换 | [回退基线](../tools/privacy-proof/rc10-recovery.json) 为 `71c54a8`。切换与返回均检查增强 v1、用户词表、请求头保护、过时写入 409、策略库不可用 503 且上游收包为零。Windows 两个程序的 Go VCS 记录均为干净构建，源码 ZIP 注释与 CRC 通过。 |
+| 真实页面 | [浏览器验单](../tools/privacy-proof/rc10-live-ui.json)。360 和 1440 像素各从密钥列表进入，检查 7 天汇总、公开页身份与摘要、切换增强并刷新，再切回标准并刷新。数据库从 v2 变为 v6，未新增生成请求。早期版本用 Edge，最终程序改用独立 Chromium Headless Shell 153.0.8010.12。 |
+| Windows 首装 | [安装向导验单](../tools/privacy-proof/rc10-windows-setup.json)。在空目录中用浏览器测试数据库、Redis 和管理员表单，启动器在安装完成后切换到正式服务。首次和重启后各登录一次，确认程序、加密密钥、配置与安装锁保持一致，服务只监听回环，两次重复安装请求返回 404。 |
+| Linux 容器与回滚 | [容器验单](../tools/privacy-proof/rc10-linux-container.json) 核对 31 条用量及正式镜像程序摘要。[回滚镜像](../tools/privacy-proof/rc10-linux-recovery.json) 单独完成容器验证。用镜像内两个原生程序进行[隔离回退和切回](../tools/privacy-proof/rc10-linux-rollback.json)，恢复 37 条用量。 |
+| Compose 重建 | [无模型](../tools/privacy-proof/rc10-compose-standard.json) 及 [模型加词表](../tools/privacy-proof/rc10-compose.json) 两种配置，验证真实入口脚本、非 root 用户、PostgreSQL 18 命名卷、Redis 8、首次自动安装与强制重建。实测项目使用独立内部网络和临时卷，不发布宿主机端口。另有 8 种模型、词表、验单组合的静态核对。 |
+| 默认规则 | [Windows](../tools/privacy-proof/rc10-standard.json) 和 [Linux](../tools/privacy-proof/rc10-linux-standard.json) 都完成未安装模型时的协议回归、失效模式校验及恢复，分别核对 29 条生成用量，无增强策略记录。 |
+| 审核留存 | [独立存储验单](../tools/privacy-proof/rc10-audit-stores.json)。四项测试核对同步与异步摘要、密文任务、有效期、跨任务拒绝、带密钥的审核指纹及删除。仅对指定合成标记的检查结果负责。 |
+| 代码回归 | Go 1.27.5，Windows 完整 unit 组 66 个测试包通过。Linux 隐私包 20 轮竞态检查通过。Vue 399 个文件、3,416 项测试通过，类型检查、生产构建和改动页面 ESLint 通过。 |
+| 数据库及限流集成 | 在 Windows 下用 Go overlay 替换三个容器启动夹具，保持原测试内容、迁移和断言。仅使用回环 PostgreSQL 18 和 Redis 8。仓储 1,754、限流 10、认证路由 137 项通过，含子测试。上游 `TestGetAccountsLoadBatch` 自带跳过，未计为通过。测试代理曾导致三个本机模拟请求失败，单独对照复现后清除强制 HTTP 代理，仓储组复跑通过。未运行需要外站的 TLS 诊断。 |
+
+### 构建与维护
+
+Windows 交付程序使用 `-trimpath` 和 `-tags=embed,timetzdata`。中间版本仅使用 `-trimpath` 时，离开开发环境会找不到上海时区。修复后对两份程序重新核对便携性、提交和摘要并复跑功能检查。Linux 镜像使用系统时区数据库，提取出的 Linux 程序在宿主机单独运行时也需要 tzdata。两平台均未签名。
+
+当前 Linux 镜像来自 5078bf8 的仓库多阶段 Dockerfile，运行依赖从官方 Alpine 主仓下载并交给 apk 离线验证。回滚镜像基于 71c54a8，原在线构建下载停滞后取消，仅向 Dockerfile 的两处 apk 安装添加[只读离线仓库挂载](../tools/privacy-proof/rc10-recovery.patch)，应用及前端代码未修改。两份镜像分别核验导出文件内的配置、层摘要及实际程序内容。
+
+上游核对日为 2026-12-15。Sub2API 的 main 与 v0.2.29 解引用后同为 `b0d97176144fddc6e860a011bb43e10397650165`。Magpie v0.1.6462 对应 `4b1d81bd85e183ebbebe097a52c92f1b849547af`。每日检查会在本地候选分支上试合并新正式版，当前任务以本仓 main 为基准。在隐私分支合入前，单独与本分支对比，尤其复查鉴权顺序、受保护路由、预读、记录、计费、重试和迁移。未自动更新生产服务。
+
 ## RC10 研发记录 · 2026-12-15
 
 开发分支 `dev/privacy-boundary-m0`。本轮仅用合成数据、回环模拟供应商和隔离库，未发布至生产。下方 RC9 与 8826597 为历史验收。

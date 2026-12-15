@@ -7,6 +7,7 @@
     "tested_utc": ""
   },
   "stable_key_guard": true,
+  "browser": null,
   "programming": {
     "interleaved_tools": 2,
     "turns": 2,
@@ -65,8 +66,8 @@
   },
   "update_guard": true,
   "environment": "isolated_synthetic",
-  "tested_utc": "2026-12-15T05:39:26.193567+00:00",
-  "executable_sha256": "7c585df5d646e15a8a86c76885e259920a84a14fa93cd6a9912fb8fbfa86e976",
+  "tested_utc": "2026-12-15T06:52:40.563573+00:00",
+  "executable_sha256": "096da27505951fd2c2a232d7064734eef0ad72a8f37f34830115ffd313e40a25",
   "migrations": 310,
   "storage": [
     "stdout_stderr",

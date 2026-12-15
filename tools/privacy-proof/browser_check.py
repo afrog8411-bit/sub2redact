@@ -1,9 +1,10 @@
-"""Run after Vite build with Python Playwright and Edge. Synthetic APIs only."""
+"""Run after Vite build with Python Playwright and a clean headless browser. Synthetic APIs only."""
 import json
 from pathlib import Path
 import mimetypes
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
+from browser_engine import browser_options, start_browser
 
 root = Path(__file__).resolve().parents[2] / 'backend/internal/web/dist'
 user = dict(id=18, role='user', email='synthetic@example.invalid', username='fixture', balance=10, concurrency=2, status='active')
@@ -77,7 +78,7 @@ def check_public_proof(page, width, report, *, matched=False):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(channel='msedge', headless=True)
+    browser = start_browser(pw,browser_options())
     for width in (360, 1440):
         ctx = browser.new_context(locale='zh-CN', viewport=dict(width=width, height=900), service_workers='block')
         page = ctx.new_page()

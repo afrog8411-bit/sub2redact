@@ -49,4 +49,10 @@
 2. 在支持竞态检测的 Linux 上进入 `backend`，运行 `go test -race -count=20 ./internal/privacy/...` 和 `go test -tags unit ./internal/server/middleware ./internal/server/routes`。分别核对[百请求并发回显](../../backend/internal/privacy/evaluation_test.go)、[碰撞与关闭](../../backend/internal/privacy/boundary_test.go)、跨用户及跨 Key 交错还原、取消、词表、流式拆分和重试。
 3. 对照[整栈验收](chat-pilot.md)、[留存检查](retention-matrix.md)、[质量](quality.md)及[容量](performance.md)记录重新采样。已参与修复的样本仅作回归，独立盲测需换样。出现跨请求还原、受保护原文外发或阻断后转发时停止该候选版，回到上一组已验证的程序、模型和策略。
 
-以上是升级检查清单。[本地原型](localprobe/README.md)、[原版服务](../../deploy/magpie-privacy/README.md)和[网关验收](../../docs/DEVELOPMENT_PROGRESS.md)分别记录。原型使用独立随机标记，网关支持同作用域稳定标记。已有单轮竞态记录和合成用例，不能据此判定原版流式对照、四组出站采集和 20 轮竞态均已通过。
+### RC10 实际复验
+
+在固定的 Magpie 工作副本，Go 1.27.5 下仅原版 `TestWriteJSONEscapedMatchesEncoder` 未通过。无效 UTF-8 的替换字符在当前 Go 编码器里占 3 字节，原来按 6 字节的转义表示处理。候选版在 `json.go` 同步适配实际编码和长度预估。用 Go overlay 只替换这一个源文件，保持原测试不变，256 个原版顶层用例全部通过。网关本身仍先拒绝无效 UTF-8。候选包另有 `encoder_test.go`。较早的文件差异清单不含这次修复或后续中文姓名偏移接口。
+
+`TestPrivacyM0Comparison` 使用相同的八条合成请求。直接向回环上游发送时观察到八条明文。标准规则组转发七条，其中四条替换并还原，另阻断一条凭据。增强组转发六条，替换还原四条，凭据和超限各拒绝一条。增强加用户词表组转发六条，替换还原五条。另一个用户的普通词语不受该词表影响。保护组默认和显式策略路径结果一致，跨用户回显的标记无法恢复他人内容。
+
+Linux 的 `go test -race -count=20 ./internal/privacy/...` 覆盖已启用的常规用例及本地模型，长跑测评按单独命令执行。[本地原型](localprobe/README.md)、[原版服务](../../deploy/magpie-privacy/README.md)和[网关验收](../../docs/DEVELOPMENT_PROGRESS.md)分别记录。原型使用随机标记，网关支持同作用域稳定标记。

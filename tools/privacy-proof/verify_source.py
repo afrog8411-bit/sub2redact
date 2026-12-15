@@ -25,6 +25,11 @@ def verify_source(executable, archive, receipt):
     if 'build' in record and (record['build'].get('commit') != match[0].decode() or
                               record['build'].get('binary_checked') is not True):
         raise ValueError('reported commit does not match Go VCS metadata')
+    if record.get('stable_key_guard') and re.search(rb'(?m)^\s*build\s+GOOS=windows\s*$',info):
+        tags=re.findall(rb'(?m)^\s*build\s+-tags=([^\s]+)',info)
+        if (not re.search(rb'(?m)^\s*build\s+-trimpath=true\s*$',info) or
+                len(tags)!=1 or not {b'embed',b'timetzdata'} <= set(tags[0].split(b','))):
+            raise ValueError('missing Windows portable build flags')
     with zipfile.ZipFile(archive) as source:
         if source.comment != match[0] or source.testzip() is not None:
             raise ValueError('source archive revision or CRC mismatch')

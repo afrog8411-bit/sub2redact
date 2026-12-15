@@ -8,6 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from browser_engine import browser_options, start_browser
 
 
 BUILD = '/api/v1/privacy/build'
@@ -161,11 +162,9 @@ def verify(port, token, kid, app_sha, commit, tested_utc):
                 writes.append(request.method)
             return route.continue_()
 
-        stage = 'Edge launch'
+        stage = 'headless browser launch'
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel='msedge', headless=True, args=[
-                '--disable-background-networking', '--no-proxy-server',
-                '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+            browser = start_browser(pw,browser_options())
             for width in widths:
                 stage = f'{width} context'
                 ctx = browser.new_context(locale='zh-CN', viewport=dict(width=width, height=900),
