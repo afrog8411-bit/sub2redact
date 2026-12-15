@@ -1,0 +1,82 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "backup": {
+    "migrations": 310,
+    "usage": 37,
+    "policies": 1,
+    "stats_rows": 4,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": {
+    "version": "1.28.2",
+    "statuses": [
+      200,
+      403,
+      422,
+      404,
+      400,
+      400,
+      502
+    ],
+    "forwarded": 1,
+    "access_rows": 7,
+    "error_log_checked": true,
+    "outage_logged": true,
+    "markers_absent": true
+  },
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T02:41:56.868664+00:00",
+  "executable_sha256": "7432fcfeb8e2ca9f80113c4a07db8f2a6793a316c0d7b4df958d4bb139f0a7ef",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": true,
+  "claude_sse": true,
+  "claude_edit": true,
+  "codex_goal": true,
+  "claude_read": true,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": {
+    "previous_sha256": "5f49f3d1bbee08f73f97cac3f58bcd4f4d7b8c36d0881a2a5b579deaf84dd1d1",
+    "returns": 2,
+    "usage_delta": 6,
+    "enhanced_version": 1,
+    "scoped_words": true,
+    "stale_write_status": 409,
+    "policy_db_failure_status": 503,
+    "policy_db_failure_forwarded": 0
+  }
+}

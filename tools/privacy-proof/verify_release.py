@@ -51,9 +51,9 @@ def verify(candidate, previous, functional, duration):
             and backup.get('usage_digest_matched') is True, 'backup restore')
     proxy = full.get('proxy')
     require(isinstance(proxy, dict) and proxy.get('version') == '1.28.2'
-            and proxy.get('statuses') == [200, 403, 422, 404]
+            and proxy.get('statuses') == [200, 403, 422, 404, 400, 400, 502]
             and type(proxy.get('forwarded')) is int and proxy['forwarded'] == 1
-            and proxy.get('access_rows') == 4 and proxy.get('error_log_checked') is True
+            and proxy.get('access_rows') == 7 and proxy.get('outage_logged') is True and proxy.get('error_log_checked') is True
             and proxy.get('markers_absent') is True, 'proxy retention')
     prefix = full.get('prefix')
     require(isinstance(prefix, dict) and prefix.get('isolated') is True
