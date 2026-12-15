@@ -1,0 +1,232 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T01:53:14.895733+00:00",
+  "executable_sha256": "7432fcfeb8e2ca9f80113c4a07db8f2a6793a316c0d7b4df958d4bb139f0a7ef",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": false,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 1800.0,
+    "forwarded": 3502,
+    "denied": 98,
+    "usage": 3502,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 77.43,
+        "peak_mib": 77.43
+      },
+      {
+        "current_mib": 87.78,
+        "peak_mib": 87.79
+      },
+      {
+        "current_mib": 88.17,
+        "peak_mib": 88.18
+      },
+      {
+        "current_mib": 88.27,
+        "peak_mib": 88.28
+      },
+      {
+        "current_mib": 88.3,
+        "peak_mib": 88.3
+      },
+      {
+        "current_mib": 88.4,
+        "peak_mib": 88.41
+      },
+      {
+        "current_mib": 88.49,
+        "peak_mib": 88.5
+      },
+      {
+        "current_mib": 88.52,
+        "peak_mib": 88.53
+      },
+      {
+        "current_mib": 88.53,
+        "peak_mib": 88.54
+      },
+      {
+        "current_mib": 88.59,
+        "peak_mib": 88.59
+      },
+      {
+        "current_mib": 88.74,
+        "peak_mib": 88.74
+      },
+      {
+        "current_mib": 88.76,
+        "peak_mib": 88.76
+      },
+      {
+        "current_mib": 89.19,
+        "peak_mib": 89.19
+      },
+      {
+        "current_mib": 89.21,
+        "peak_mib": 89.21
+      },
+      {
+        "current_mib": 89.23,
+        "peak_mib": 89.24
+      },
+      {
+        "current_mib": 89.23,
+        "peak_mib": 89.24
+      },
+      {
+        "current_mib": 89.29,
+        "peak_mib": 89.29
+      },
+      {
+        "current_mib": 89.29,
+        "peak_mib": 89.29
+      },
+      {
+        "current_mib": 89.31,
+        "peak_mib": 89.32
+      },
+      {
+        "current_mib": 89.32,
+        "peak_mib": 89.32
+      },
+      {
+        "current_mib": 89.32,
+        "peak_mib": 89.33
+      },
+      {
+        "current_mib": 89.33,
+        "peak_mib": 89.33
+      },
+      {
+        "current_mib": 89.38,
+        "peak_mib": 89.39
+      },
+      {
+        "current_mib": 89.38,
+        "peak_mib": 89.39
+      },
+      {
+        "current_mib": 89.39,
+        "peak_mib": 89.39
+      },
+      {
+        "current_mib": 89.39,
+        "peak_mib": 89.39
+      },
+      {
+        "current_mib": 89.39,
+        "peak_mib": 89.4
+      },
+      {
+        "current_mib": 89.4,
+        "peak_mib": 89.4
+      },
+      {
+        "current_mib": 89.48,
+        "peak_mib": 89.49
+      },
+      {
+        "current_mib": 89.49,
+        "peak_mib": 89.49
+      },
+      {
+        "current_mib": 89.49,
+        "peak_mib": 89.49
+      },
+      {
+        "current_mib": 89.49,
+        "peak_mib": 89.49
+      }
+    ],
+    "p95_ms": {
+      "1": 32.519,
+      "4": 32.162,
+      "32": 36.711,
+      "128": 50.056
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 31.97,
+        "4": 31.539,
+        "32": 35.623,
+        "128": 47.778
+      },
+      "mock": {
+        "1": 0.202,
+        "4": 0.223,
+        "32": 0.326,
+        "128": 0.787
+      },
+      "after_mock": {
+        "1": 0.76,
+        "4": 0.892,
+        "32": 1.232,
+        "128": 2.432
+      }
+    },
+    "control": {
+      "samples": 3528,
+      "errors": 0,
+      "max_interval_ms": 532.69,
+      "max_echo_ms": 17.5,
+      "gateway": {
+        "samples": 896,
+        "errors": 0,
+        "max_ms": 16.74
+      },
+      "redis": {
+        "samples": 895,
+        "errors": 0,
+        "max_ms": 419.53
+      },
+      "postgres": {
+        "samples": 895,
+        "errors": 0,
+        "max_ms": 390.23
+      }
+    }
+  },
+  "rollback": null
+}

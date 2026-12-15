@@ -35,7 +35,7 @@ def verify(candidate, previous, functional, duration):
                 and record['redis_fsync'] == 'everysec', 'storage')
         require(record['initial_batch'] == dict(users=2, masked=9, blocked=1, usage_rows=9)
                 and record['retry'] == dict(attempts=2, usage_rows=1), 'billing')
-        for flag in ('markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
+        for flag in ('update_guard', 'markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
             require(record[flag] is True, flag)
     require(full['migrations'] == long['migrations'] >= 310, 'schema drift')
     for flag in ('codex_goal', 'claude_read', 'claude_edit', 'codex_sse', 'claude_sse', 'enhanced_available'):

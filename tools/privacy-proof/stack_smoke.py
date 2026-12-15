@@ -235,6 +235,14 @@ def verify_update_guard(port, sql, binary):
         prefix = '/api/v1/admin/system/'
         client.request('GET', prefix+'rollback-versions', headers=headers)
         response = client.getresponse()
+        check(response.status == 423 and b'ADMIN_COMPLIANCE_ACK_REQUIRED' in response.read(),
+              f'expected initial admin guard, got {response.status}')
+        # Synthetic test state only, in the throwaway PostgreSQL fixture.
+        sql("""INSERT INTO settings(key,value) SELECT 'admin_compliance_acknowledgement:'||id,
+            json_build_object('version','v2026.06.10','admin_user_id',id)::text
+            FROM users WHERE email='admin-test@example.invalid';""")
+        client.request('GET', prefix+'rollback-versions', headers=headers)
+        response = client.getresponse()
         check(response.status == 200 and json.loads(response.read())['data']['versions'] == [], 'rollback list')
         for endpoint, payload in [('update', {}), ('rollback', {}), ('rollback', {'version':'0.2.28'})]:
             headers['Idempotency-Key'] = secrets.token_hex(16)
