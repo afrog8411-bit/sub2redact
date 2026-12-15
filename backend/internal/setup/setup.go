@@ -316,6 +316,9 @@ func Install(cfg *SetupConfig) error {
 	if !NeedsSetup() {
 		return fmt.Errorf("system is already installed, re-installation is not allowed")
 	}
+	if err := checkSetupPrivacyKey(); err != nil {
+		return err
+	}
 
 	// Generate JWT secret if not provided
 	if cfg.JWT.Secret == "" {
@@ -520,6 +523,14 @@ func generateAdminEmail() (string, error) {
 	return fmt.Sprintf("admin-%s@sub2api.local", suffix), nil
 }
 
+func checkSetupPrivacyKey() error {
+	key := strings.TrimSpace(os.Getenv("TOTP_ENCRYPTION_KEY"))
+	if key == "" {
+		return nil
+	}
+	return (config.TotpConfig{EncryptionKey: key, EncryptionKeyConfigured: true}).ValidatePrivacyKey()
+}
+
 func writeConfigFile(cfg *SetupConfig) error {
 	// Ensure timezone has a default value
 	tz := cfg.Timezone
@@ -527,11 +538,13 @@ func writeConfigFile(cfg *SetupConfig) error {
 		tz = "Asia/Shanghai"
 	}
 
-	// Prepare config for YAML (exclude sensitive data and admin config)
+	// Keep operator-provided keys in the environment. Fresh installations
+	// without a key get one stable local secret in the private config file.
 	yamlConfig := struct {
-		Server   ServerConfig   `yaml:"server"`
-		Database DatabaseConfig `yaml:"database"`
-		Redis    RedisConfig    `yaml:"redis"`
+		Server   ServerConfig      `yaml:"server"`
+		Totp     map[string]string `yaml:"totp,omitempty"`
+		Database DatabaseConfig    `yaml:"database"`
+		Redis    RedisConfig       `yaml:"redis"`
 		JWT      struct {
 			Secret     string `yaml:"secret"`
 			ExpireHour int    `yaml:"expire_hour"`
@@ -568,6 +581,16 @@ func writeConfigFile(cfg *SetupConfig) error {
 		Timezone: tz,
 	}
 
+	if err := checkSetupPrivacyKey(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(os.Getenv("TOTP_ENCRYPTION_KEY")) == "" {
+		key, err := generateSecret(32)
+		if err != nil {
+			return fmt.Errorf("generate local privacy key: %w", err)
+		}
+		yamlConfig.Totp = map[string]string{"encryption_key": key}
+	}
 	data, err := yaml.Marshal(&yamlConfig)
 	if err != nil {
 		return err
@@ -615,6 +638,9 @@ func getEnvIntOrDefault(key string, defaultValue int) int {
 // AutoSetupFromEnv performs automatic setup using environment variables
 // This is designed for Docker deployment where all config is passed via env vars
 func AutoSetupFromEnv() error {
+	if err := checkSetupPrivacyKey(); err != nil {
+		return err
+	}
 	logger.LegacyPrintf("setup", "%s", "Auto setup enabled, configuring from environment variables...")
 	logger.LegacyPrintf("setup", "Data directory: %s", GetDataDir())
 

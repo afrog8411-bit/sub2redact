@@ -24,7 +24,7 @@ func TestSnapshot(t *testing.T) {
 		"schema":"sub2redact-stack-v1","environment":"isolated_synthetic","redis_fsync":"everysec",
 		"executable_sha256":"` + digest + `","build":{"commit":"` + commit + `","binary_checked":true,"receipt_match":false},
 		"tested_utc":"2026-01-01T02:03:04.100000+00:00","soak":null,
-		"update_guard":true,"markers_absent":true,"policy_checked":true,"panel_checked":true,"tool_replay":true,
+		"stable_key_guard":true,"update_guard":true,"markers_absent":true,"policy_checked":true,"panel_checked":true,"tool_replay":true,
 		"metadata_checked":true,"compressed_retry":true,"enhanced_available":true,
 		"prefix":{"isolated":true,"distinct_keys":3,"history_bytes":130001},
 		"application_log_parts":1,"migrations":310,

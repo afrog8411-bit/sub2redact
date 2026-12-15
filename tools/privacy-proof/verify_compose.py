@@ -50,6 +50,7 @@ def verify(config, model, words, receipt=False):
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
     env = dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], POSTGRES_PASSWORD=secrets.token_hex(24),
+               TOTP_ENCRYPTION_KEY=secrets.token_hex(32),
                ASTRLINK_DIR='/tmp/fixture-model', SUB2REDACT_WORDS_FILE='/tmp/fixture.json',
                SUB2REDACT_RECEIPT_FILE='/tmp/receipt.json')
     for model, words, receipt in product((False, True), repeat=3):
@@ -59,5 +60,8 @@ if __name__ == '__main__':
             if enabled:
                 args += ['-f', f'deploy/docker-compose.{name}.yml']
         data = subprocess.check_output(args + ['config', '--format', 'json'], cwd=root, env=env, timeout=30)
-        verify(json.loads(data), model, words, receipt)
+        resolved = json.loads(data)
+        check(resolved['services']['sub2api']['environment']['TOTP_ENCRYPTION_KEY'] == env['TOTP_ENCRYPTION_KEY'],
+              'stable key missing')
+        verify(resolved, model, words, receipt)
         print('Compose isolation passed', 'model', model, 'words', words, 'receipt', receipt)

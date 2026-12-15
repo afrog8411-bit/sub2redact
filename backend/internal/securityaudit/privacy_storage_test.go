@@ -17,6 +17,9 @@ import (
 func TestPrivacyAuditStoredPayload(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Totp.EncryptionKey = strings.Repeat("1c", 32)
+	_, transientErr := ProvideAuditProtection(cfg)
+	require.Error(t, transientErr)
+	cfg.Totp.EncryptionKeyConfigured = true
 	addr := os.Getenv(promptAuditRedisTestEnv)
 	if addr == "" {
 		addr = miniredis.RunT(t).Addr()

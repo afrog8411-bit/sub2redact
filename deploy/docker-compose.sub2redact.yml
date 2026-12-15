@@ -10,6 +10,7 @@ services:
     ports: !override
       - "127.0.0.1:${SUB2REDACT_PORT:-18080}:8080"
     environment:
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?set a stable 64-character hex key}
       GATEWAY_CHAT_PRIVACY_PILOT: "true"
       GATEWAY_PRIVACY_MODEL_DIR: ""
       GOMAXPROCS: "3"

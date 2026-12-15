@@ -26,6 +26,9 @@ func ProvideAuditProtection(cfg *config.Config) (*AuditProtection, error) {
 	if cfg == nil {
 		return nil, errors.New("missing audit settings")
 	}
+	if err := cfg.Totp.ValidatePrivacyKey(); err != nil {
+		return nil, err
+	}
 	key, err := hex.DecodeString(cfg.Totp.EncryptionKey)
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("invalid audit root key")

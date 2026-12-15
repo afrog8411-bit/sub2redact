@@ -584,7 +584,8 @@ def run(stack, tmp, binary):
                   database=dict(host=host, port=int(port), user='postgres', dbname='postgres',
                                 password=password, sslmode='disable'),
                   redis=dict(host=HOST, port=redis_port), jwt=dict(secret=secrets.token_hex(32)),
-                   update=dict(proxy_url=upstream),
+                  totp=dict(encryption_key=secrets.token_hex(32)),
+                  update=dict(proxy_url=upstream),
                   pricing=dict(remote_url=upstream+'/prices', hash_url=upstream+'/hash',
                                fallback_file=prices.as_posix()))
     (tmp / 'config.yaml').write_text(json.dumps(config), encoding='utf8')
@@ -621,6 +622,32 @@ def run(stack, tmp, binary):
             raise RuntimeError('health timeout')
         return app
 
+    # A randomly generated key on every server restart strands queued
+    # messages. Reject both missing and malformed keys before any migration.
+    config_path = tmp/'config.yaml'
+    for candidate in [None, 'invalid-synthetic-key']:
+        bad = dict(config)
+        bad.pop('totp')
+        if candidate:
+            bad['totp'] = dict(encryption_key=candidate)
+        config_path.write_text(json.dumps(bad), encoding='utf8')
+        if image:
+            trial = linux_container.launch(stack,tmp,image,env,prices,log,release=bool(runtime))
+        else:
+            trial = stack.enter_context(sp.Popen([binary],cwd=tmp,env=env,stdout=log,stderr=sp.STDOUT))
+        try:
+            code = trial.wait(timeout=15)
+        finally:
+            if trial.poll() is None:
+                trial.terminate()
+                trial.wait(timeout=10)
+        log.flush()
+        recorded = (tmp/'app.log').read_bytes()
+        check(code != 0 and recorded.count(b'Sub2Redact needs a fixed TOTP_ENCRYPTION_KEY') >= (2 if candidate else 1)
+              and b'invalid-synthetic-key' not in recorded, 'missing or invalid key startup guard')
+        check(sql("SELECT to_regclass('public.schema_migrations') IS NULL") == 't', 'unexpected setup mutation')
+    print('missing and invalid encryption keys rejected before migrations')
+    config_path.write_text(json.dumps(config), encoding='utf8')
     app = launch(binary)
     verify_public_build(app_port, binary)
     applied = set(sql('select filename from schema_migrations').splitlines())
@@ -885,7 +912,11 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', build=build, programming=programming, output_check=output_check, responses_ws=sockets, application_log_parts=log_parts, metadata_checked=True, count_tokens=counts, compressed_retry=True, container_image=image, release_image=bool(runtime), backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
+    return dict(schema='sub2redact-stack-v1', build=build, stable_key_guard=True, programming=programming,
+                output_check=output_check, responses_ws=sockets, application_log_parts=log_parts,
+                metadata_checked=True, count_tokens=counts, compressed_retry=True, container_image=image,
+                release_image=bool(runtime), backup=backup, proxy=proxy, update_guard=bool(update_guard),
+                environment='isolated_synthetic',
                 tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 executable_sha256=digest, migrations=len(applied),
                 storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],

@@ -111,7 +111,7 @@ func verifiedTime(r gjson.Result, build Build) string {
 		r.Get("soak").Raw != "null" || r.Get("build.receipt_match").Type != gjson.False {
 		return ""
 	}
-	for _, path := range []string{"build.binary_checked", "update_guard", "markers_absent", "policy_checked",
+	for _, path := range []string{"build.binary_checked", "stable_key_guard", "update_guard", "markers_absent", "policy_checked",
 		"panel_checked", "tool_replay", "metadata_checked", "compressed_retry", "prefix.isolated",
 		"programming.restored", "output_check.structured", "output_check.blocked_enum", "output_check.error_sanitized",
 		"backup.policy_digest_matched", "backup.usage_digest_matched", "enhanced_available"} {
