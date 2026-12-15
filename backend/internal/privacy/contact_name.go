@@ -27,6 +27,7 @@ var (
 	// 由 and 经 alone also introduce reasons and processes. Require a
 	// corresponding action on the other side of the name.
 	signedName    = regexp.MustCompile(`[由经]` + nameStart + `["'”’」』】）)\]\s　]*(?:签字|签名|签收|审批|审核|复核|经办)`)
+	companionName = regexp.MustCompile(`[和与跟]` + nameStart + `["'”’」』】）)\]\s　]*(?:一起|一同|共同出席|共同参加)`)
 	nameColumn    = regexp.MustCompile(`^(?:` + personPrefix + `?(?:姓名|全名)|` + personRole + `|` + englishName + `)$`)
 	nameCell      = regexp.MustCompile(`^\p{Han}{2,4}$`)
 	tableDivider  = regexp.MustCompile(`^[ \t]*\|?[ \t]*:?-+:?[ \t]*\|`)
@@ -60,7 +61,7 @@ func (p *scanner) labeledNames(s string) error {
 	if begin == end {
 		return nil
 	}
-	for _, re := range []*regexp.Regexp{named, signedName} {
+	for _, re := range []*regexp.Regexp{named, signedName, companionName} {
 		for i, m := range re.FindAllStringSubmatchIndex(s[begin:end], 2049) {
 			if i == 2048 {
 				return ErrBlocked

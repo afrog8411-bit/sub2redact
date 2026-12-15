@@ -48,7 +48,7 @@ func TestNameWindowKeepsFieldsAndContext(t *testing.T) {
 			s := strings.Repeat("void example(){ return 1; } ", 70) + boundary + field + boundary + strings.Repeat("int x=1;", 200)
 			begin, end := nameWindow(s)
 			require.Less(t, begin, end)
-			for _, expr := range []*regexp.Regexp{named, signedName} {
+			for _, expr := range []*regexp.Regexp{named, signedName, companionName} {
 				var uncut, window []string
 				for _, m := range expr.FindAllStringSubmatch(s, -1) {
 					if magpie.IsFullName(m[1]) {

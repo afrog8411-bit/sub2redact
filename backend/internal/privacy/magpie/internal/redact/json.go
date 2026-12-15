@@ -1226,7 +1226,7 @@ func jsonEscapedLen(s string) int {
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
-			n += 5 // \ufffd for 1 byte
+			n += len(invalidByteJSON) - 1
 		} else if r == '\u2028' || r == '\u2029' {
 			n += 6 - size
 		}
@@ -1527,6 +1527,14 @@ func (w *walker) value(i int, path, key string) (int, bool) {
 	}
 }
 
+// Go encoders may use either the escaped or the literal replacement rune.
+// Derive the representation from the active encoder once. The gateway
+// separately rejects invalid UTF-8 before invoking the scanner.
+var invalidByteJSON = func() string {
+	encoded, _ := json.Marshal("\xff")
+	return string(encoded[1 : len(encoded)-1])
+}()
+
 // writeJSONEscaped writes s as it goes between the quotes of a JSON string,
 // matching json.Encoder with SetEscapeHTML(false).
 func writeJSONEscaped(b *bytes.Buffer, s string) {
@@ -1565,7 +1573,7 @@ func writeJSONEscaped(b *bytes.Buffer, s string) {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			b.WriteString(s[start:i])
-			b.WriteString(`\ufffd`)
+			b.WriteString(invalidByteJSON)
 			i++
 			start = i
 			continue
