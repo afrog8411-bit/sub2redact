@@ -600,7 +600,7 @@ func (r *nativeMatcher) maskText(s string, fixed bool, onMatch func(start, end, 
 				if r.budget < 0 {
 					return "", ErrBlocked
 				}
-				if strings.HasPrefix(s[j:], k) {
+				if strings.HasPrefix(s[j:], k) && r.p.allowedOccurrence(s, j, k) {
 					if fixed {
 						return "", ErrBlocked
 					}

@@ -8,11 +8,11 @@ import common from '@/i18n/locales/en/common'
 import dashboard from '@/i18n/locales/en/dashboard'
 import PrivacyCenterView from '../PrivacyCenterView.vue'
 
-const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+const { get, put, post } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 let auth: { isAuthenticated: boolean; user: { id: number } | null }
 let route: { query: LocationQuery }
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('@/api/client', () => ({ apiClient: { get, put } }))
+vi.mock('@/api/client', () => ({ apiClient: { get, put, post } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<slot />' } }))
 
 function render() {
@@ -32,10 +32,78 @@ describe('Privacy center', () => {
   beforeEach(() => {
     auth = reactive({ isAuthenticated: true, user: { id: 1 } })
     route = reactive({ query: {} as LocationQuery })
+    post.mockReset()
     put.mockReset().mockResolvedValue({})
     summary.mockReset().mockResolvedValue({ data: { checked: 0, daily: [], protocols: [] } })
     policies.mockReset().mockResolvedValue({ data: { keys: [], enhanced_available: true } })
     get.mockReset().mockImplementation((url: string) => url === '/privacy/policies' ? policies() : summary())
+  })
+
+  const preview = '[aria-labelledby="preview-title"]'
+  it('only posts a manually requested preview for the linked key within the UTF-8 limit', async () => {
+    route.query.key_id = '17'
+    policies.mockResolvedValue({ data: { keys: [{ ...key, id: 8 }, key], enhanced_available: true } })
+    post.mockResolvedValueOnce({ data: { action: 'masked', items: 1, text: '<email>' } })
+      .mockResolvedValueOnce({ data: { action: 'blocked', items: 0, text: 'must not display' } })
+      .mockRejectedValueOnce(new Error('private error'))
+    const view = render()
+    await flushPromises()
+    const section = view.get(preview)
+    expect(section.text()).toContain('fictional examples only')
+    expect(section.findAll('option')).toHaveLength(1)
+    const button = section.get('button')
+    const input = section.get('textarea')
+    await input.setValue('  ')
+    expect(button.attributes('disabled')).toBeDefined()
+    const text = '中'.repeat(1365) + 'x'
+    await input.setValue(text + 'x')
+    expect(button.attributes('disabled')).toBeDefined()
+    await input.setValue(text)
+    expect(post).not.toHaveBeenCalled()
+    await button.trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/privacy/preview', { key_id: 17, text }, { signal: expect.any(AbortSignal) })
+    expect(section.get('pre').text()).toBe('<email>')
+    await input.setValue('demo')
+    expect(section.find('pre').exists()).toBe(false)
+    await button.trigger('click')
+    await flushPromises()
+    expect(section.text()).toContain('Blocked')
+    expect(section.text()).not.toContain('must not display')
+    await button.trigger('click')
+    await flushPromises()
+    expect(section.get('[role=alert]').text()).toContain('Preview failed')
+    expect(section.text()).not.toContain('private error')
+    view.unmount()
+  })
+
+  it.each(['key', 'input', 'account', 'route', 'unmount'])('discards a late preview after %s changes', async change => {
+    policies.mockResolvedValue({ data: { keys: [key, { ...key, id: 8 }], enhanced_available: true } })
+    let finish!: (value: unknown) => void
+    post.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const view = render()
+    await flushPromises()
+    const section = view.get(preview)
+    await section.get('button').trigger('click')
+    expect(section.get('button').attributes('disabled')).toBeDefined()
+    if (change === 'key') await section.get('select').setValue('8')
+    if (change === 'input') await section.get('textarea').setValue('new')
+    if (change === 'account') auth.user = { id: 2 }
+    if (change === 'route') route.query.key_id = '8'
+    if (change === 'unmount') view.unmount()
+    await flushPromises()
+    expect(post.mock.calls[0][2].signal.aborted).toBe(true)
+    if (change === 'key') {
+      post.mockResolvedValueOnce({ data: { action: 'checked', items: 0, text: 'latest' } })
+      await section.get('button').trigger('click')
+      expect(post.mock.calls[1][1].key_id).toBe(8)
+    }
+    finish({ data: { action: 'checked', items: 0, text: 'stale' } })
+    await flushPromises()
+    if (change === 'unmount') return
+    expect(view.text()).not.toContain('stale')
+    if (change === 'key') expect(section.get('pre').text()).toBe('latest')
+    view.unmount()
   })
 
   it('shows the authenticated summary, protocol, date and privacy resources', async () => {

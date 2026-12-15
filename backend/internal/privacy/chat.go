@@ -62,16 +62,18 @@ func (x *Exchange) Restore(s string) string {
 }
 
 type scanner struct {
-	ocr     *imageScan
-	ctx     context.Context
-	tokens  map[string]string
-	x       *Exchange
-	fields  int
-	scope   []byte
-	detect  contextDetector
-	seen    map[string]bool
-	scanned int
-	words   []string
+	ocr       *imageScan
+	ctx       context.Context
+	tokens    map[string]string
+	x         *Exchange
+	fields    int
+	scope     []byte
+	detect    contextDetector
+	seen      map[string]bool
+	scanned   int
+	words     []string
+	policy    scopedRules
+	wholeOnly map[string]bool
 }
 
 func (p *scanner) scan(text string) (string, error) {
@@ -104,12 +106,8 @@ func (p *scanner) scan(text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, term := range p.words {
-		if strings.Contains(text, term) {
-			if err := p.remember(term); err != nil {
-				return "", err
-			}
-		}
+	if err := p.scanScoped(text); err != nil {
+		return "", err
 	}
 	if err := p.contacts(text); err != nil {
 		return "", err
@@ -166,9 +164,10 @@ func object(v gjson.Result) (map[string]gjson.Result, error) {
 // Each instance owns its scope key and optional offline detector.
 // Stable tokens help prefix reuse. Only the current exchange can restore them.
 type Engine struct {
-	key    [32]byte
-	words  map[int64][]string
-	detect contextDetector
+	key      [32]byte
+	words    map[int64][]string
+	policies map[int64]scopedRules
+	detect   contextDetector
 }
 
 func NewEngine(detect func(string) ([]string, error)) *Engine {
@@ -181,9 +180,13 @@ func NewEngine(detect func(string) ([]string, error)) *Engine {
 }
 func (x *Exchange) Count() int { return len(x.values) }
 func (p *scanner) remember(value string) error {
-	return p.rememberKind("TERM", value)
+	return p.storeToken("TERM", value)
 }
 func (p *scanner) rememberKind(kind, value string) error {
+	delete(p.wholeOnly, value)
+	return p.storeToken(kind, value)
+}
+func (p *scanner) storeToken(kind, value string) error {
 	if p.tokens[value] != "" {
 		return nil
 	}
@@ -239,7 +242,7 @@ func (e *Engine) newScanner(ctx context.Context, protocol string, bodySize int, 
 		return nil, ErrUnavailable
 	}
 	x := &Exchange{Protocol: protocol, values: make(map[string]string)}
-	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID]}
+	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID], policy: e.policies[userID]}
 	if mode == "enhanced" {
 		p.ctx = withGuardBudget(ctx, bodySize)
 		p.detect = e.detect

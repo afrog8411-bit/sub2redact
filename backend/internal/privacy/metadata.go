@@ -24,7 +24,7 @@ func (e *Engine) ClientHeaderAllowed(ctx context.Context, userID int64, value st
 	}
 	x := &Exchange{values: make(map[string]string)}
 	defer x.Close()
-	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID]}
+	p := scanner{ctx: ctx, x: x, tokens: make(map[string]string), words: e.words[userID], policy: e.policies[userID]}
 	_, err := p.scan(value)
 	return err == nil && !x.Active()
 }

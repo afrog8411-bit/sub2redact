@@ -23,6 +23,12 @@ jobs:
         run: python3 -B -m unittest discover -s tools/upstream
       - name: Reproduce selected files from pinned upstream commits
         run: python3 -B tools/upstream/sync.py verify
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Run original Magpie rule tests against adapted sources
+        run: python3 -B tools/upstream/original.py
       - name: Check released versions without publishing changes
         if: github.event_name == 'workflow_dispatch'
         run: python3 -B tools/upstream/sync.py check

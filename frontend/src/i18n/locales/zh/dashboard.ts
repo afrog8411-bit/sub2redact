@@ -372,6 +372,18 @@ export default {
     enhancedOffline: '增强暂不可用',
     showAll: '查看全部密钥',
     keyNotFound: '找不到此密钥。请返回密钥列表重新选择。',
+    preview: {
+      title: '脱敏试跑',
+      hint: '请只用虚构样例。点击试跑后，文本会发送到本站测试，不会发给模型，不保存、不写入日志，也不计费。',
+      key: 'API 密钥',
+      sample: '样例文本',
+      bytes: '{count} / {limit} 字节',
+      run: '开始试跑',
+      masked: '已脱敏 {count} 处',
+      checked: '未发现匹配项，仍可能有遗漏。',
+      blocked: '该策略已拦截这段文本。',
+      failed: '试跑失败，请重试。'
+    },
     policyHint: '标准模式在服务端按规则检查支持的文本字段。增强模式额外使用模型检测短文本。单次请求扫描的文本总量超过 8 KiB，或扫描字段去重后超过 64 个，增强模式将拒绝该请求。',
     standard: '标准',
     enhanced: '增强',

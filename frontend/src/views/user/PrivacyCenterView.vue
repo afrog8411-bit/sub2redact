@@ -104,6 +104,7 @@
           </template>
         </template>
       </section>
+      <PrivacyPreview v-if="visiblePolicies.length" :keys="visiblePolicies" :session="session" :busy="policyBusy" />
       <section class="card flex flex-wrap items-center justify-between gap-4 p-5">
         <div>
           <h2 class="font-semibold">{{ t('privacyCenter.local') }}</h2>
@@ -119,6 +120,7 @@
 </template>
 
 <script setup lang="ts">
+import PrivacyPreview from '@/components/privacy/PrivacyPreview.vue'
 import PrivacyNotice from '@/components/privacy/PrivacyNotice.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

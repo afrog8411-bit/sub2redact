@@ -30,7 +30,8 @@ func RegisterGatewayRoutes(
 	settingService *service.SettingService,
 	compositeResolver *service.CompositeRouteResolver,
 	cfg *config.Config,
-) {
+) *privacy.Engine {
+	var shared *privacy.Engine
 	r := engine.Group("")
 	var protect gin.HandlerFunc
 	if cfg.Gateway.ChatPrivacyPilot {
@@ -48,6 +49,7 @@ func RegisterGatewayRoutes(
 		}
 		privstats.SetEnhancedAvailable(cfg.Gateway.PrivacyModelDir != "")
 		privstats.SetImageOCRAvailable(privacy.ImageOCRAvailable())
+		shared = engine
 		protect = middleware.PrivacyWithMediaPolicy(engine, privstats.ResolveMediaPolicy)
 		r.Use(middleware.PrivacyResponse())
 	}
@@ -570,7 +572,7 @@ func RegisterGatewayRoutes(
 		antigravityV1Beta.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
 		antigravityV1Beta.POST("/models/*modelAction", h.Gateway.GeminiV1BetaModels)
 	}
-
+	return shared
 }
 
 func dispatchCodexModelsGateway(c *gin.Context, openAIHandler, generatedHandler gin.HandlerFunc) {

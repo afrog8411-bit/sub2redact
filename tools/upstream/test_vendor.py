@@ -93,7 +93,7 @@ class VendorTests(unittest.TestCase):
         vendor.refresh(self.root, self.old)
         manifest = json.loads((self.root / vendor.META / "manifest.json").read_bytes())
         selected = {n for n in manifest["files"] if n.startswith("internal/ppocr/")}
-        self.assertEqual(selected, {"internal/ppocr/run.go", "internal/ppocr/kern.s"})
+        self.assertEqual(selected, {"internal/ppocr/run.go", "internal/ppocr/kern.s", "internal/ppocr/run_test.go"})
 
     def test_refresh_cannot_silently_drop_selected_file(self):
         (self.local / FILE).unlink()

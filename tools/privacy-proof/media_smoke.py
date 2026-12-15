@@ -1,4 +1,4 @@
-"""Compare an upstream binary and RC14 on disposable loopback infrastructure."""
+"""Compare an upstream binary and a Sub2Redact candidate on disposable loopback infrastructure."""
 import argparse
 import base64
 import contextlib
@@ -75,7 +75,8 @@ def exercise(root,stack,sql,redis_port,dbport,pw,programs,gate):
         start()
         if version=='upstream':
             app.stop()
-            m.seed(sql,upstream,key,google,secrets.token_hex(20))
+            password=secrets.token_hex(20)
+            m.seed(sql,upstream,key,google,password)
             sql("""UPDATE groups SET allow_image_generation=true WHERE name='chat';
                    UPDATE groups SET platform='gemini' WHERE name='socket';
                    UPDATE accounts SET platform='gemini',extra='{}' WHERE name='socket';""")
@@ -93,7 +94,29 @@ def exercise(root,stack,sql,redis_port,dbport,pw,programs,gate):
                 UPDATE groups SET image_account_ids=(SELECT jsonb_build_array(id) FROM accounts WHERE name='dedicated')
                     WHERE name='chat';
                 COMMIT;""")
+            if programs.get('preview'):
+                uid=int(sql("SELECT id FROM users WHERE email='fixture@example.invalid'"))
+                words=root/'synthetic-rules.json'
+                words.write_text(json.dumps([dict(user_id=uid,words=['Nebula'],words_whole=True,
+                    words_any_case=True,kinds=dict(ip=True),rules=[dict(prefix='zzx_')])]))
+                config['gateway']=dict(privacy_words_file=str(words))
+                (root/'config.yaml').write_text(json.dumps(config))
             start()
+            if programs.get('preview'):
+                token=m.panel(back,'auth/login',dict(email='fixture@example.invalid',password=password))['access_token']
+                policies=m.panel(back,'privacy/policies',token=token)
+                selected=next(k for k in policies['keys'] if k['name']=='chat')
+                def check(text):
+                    return m.panel(back,'privacy/preview',dict(key_id=selected['id'],text=text),token)
+                result=check('NEBULA xNEBULA '+EMAIL+' server 42.38.52.87')
+                require(result['action']=='masked' and 'xNEBULA' in result['text'] and
+                        result['text'].count('NEBULA')==1 and EMAIL not in result['text'] and
+                        '42.38.52.87' not in result['text'] and result['items']>=3,'preview did not match gateway policy')
+                denied=check('zzx_1234abcd')
+                require(denied['action']=='blocked' and not denied['text'],'preview credential')
+                require(check('hello')['action']=='checked','preview no-hit')
+                require(len(provider.calls)==count and int(sql('SELECT count(*) FROM usage_logs'))==count,'preview forwarded or billed')
+                report['preview']=dict(masked=True,blocked=True,checked=True,usage_rows=0,upstream_calls=0)
         def post(path,body,ct='application/json',expected=200):
             nonlocal count
             auth={'x-goog-api-key':google} if path.startswith('/v1beta') else {'Authorization':'Bearer '+key}
@@ -153,6 +176,10 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('upstream',type=Path)
     parser.add_argument('candidate',type=Path)
+    parser.add_argument('--preview',action='store_true')
     args=parser.parse_args()
     args.gate=args.previous=Path(__file__)
-    print(json.dumps(m.run(args,exercise),indent=2))
+    def scenario(root,stack,sql,redis_port,dbport,pw,programs,gate):
+        programs['preview']=args.preview
+        return exercise(root,stack,sql,redis_port,dbport,pw,programs,gate)
+    print(json.dumps(m.run(args,scenario),indent=2))

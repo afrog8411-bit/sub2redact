@@ -33,7 +33,7 @@ def _eligible(name):
     if not re.fullmatch(r"internal/(?:[\w.-]+/)*[\w.-]+", name) or ".." in name.split("/"):
         return False
     if name.startswith("internal/ppocr/"):
-        return name.endswith((".go", ".s")) and not name.endswith("_test.go")
+        return name.endswith((".go", ".s"))
     return name.endswith((".go", ".s", ".txt"))
 
 

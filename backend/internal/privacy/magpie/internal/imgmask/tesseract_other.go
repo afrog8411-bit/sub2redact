@@ -24,6 +24,10 @@ func command(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 func Available() bool {
+	if dir := ppDir(); dir != "" {
+		_, err := ppFiles(context.Background(), dir)
+		return err == nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := command(ctx, "--list-langs").Output()
@@ -39,6 +43,9 @@ func read(ctx context.Context, img *image.RGBA) ([]Line, error) {
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if dir := ppDir(); dir != "" {
+		return ppRead(ctx, dir, img)
 	}
 	var in bytes.Buffer
 	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&in, img); err != nil {

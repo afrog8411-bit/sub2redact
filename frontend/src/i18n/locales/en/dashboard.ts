@@ -367,6 +367,18 @@ export default {
     enhancedOffline: 'Enhanced unavailable',
     showAll: 'View all keys',
     keyNotFound: 'This key could not be found. Select a key from your key list.',
+    preview: {
+      title: 'Redaction preview',
+      hint: 'Use fictional examples only. When you run the preview, this site checks your text for free. It does not send the text to a model, store it or log it.',
+      key: 'API key',
+      sample: 'Sample text',
+      bytes: '{count} / {limit} bytes',
+      run: 'Run preview',
+      masked: 'Masked items: {count}',
+      checked: 'No matches found. Detection may miss sensitive details.',
+      blocked: 'Blocked by this policy.',
+      failed: 'Preview failed. Please try again.'
+    },
     policyHint: 'Standard mode applies server-side rules to supported text fields. Enhanced mode adds model checks for short text. It rejects requests with more than 8 KiB of scanned text in total or more than 64 distinct scanned fields.',
     standard: 'Standard',
     enhanced: 'Enhanced',

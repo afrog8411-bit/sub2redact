@@ -38,15 +38,18 @@ func NewConfiguredEngine(detect func(string) ([]string, error), file string) (*E
 	// A duplicate or case-variant user_id must never reassign a dictionary.
 	// Parse the integer from the original bytes without float64 conversion.
 	e.words = make(map[int64][]string)
+	e.policies = make(map[int64]scopedRules)
 	valid := true
 	entries.ForEach(func(_, entry gjson.Result) bool {
 		fields, err := object(entry)
-		if err != nil || len(fields) != 2 || fields["user_id"].Type != gjson.Number || !fields["words"].IsArray() {
+		cfg, ok := parseScopedRules(fields)
+		if err != nil || !ok || fields["user_id"].Type != gjson.Number || (fields["words"].Exists() && !fields["words"].IsArray()) {
 			valid = false
 			return false
 		}
 		id, err := strconv.ParseInt(fields["user_id"].Raw, 10, 64)
-		if err != nil || id <= 0 || e.words[id] != nil {
+		_, duplicate := e.policies[id]
+		if err != nil || id <= 0 || duplicate {
 			valid = false
 			return false
 		}
@@ -61,11 +64,12 @@ func NewConfiguredEngine(detect func(string) ([]string, error), file string) (*E
 			words = append(words, strings.Clone(w))
 			return true
 		})
-		if !valid || len(words) == 0 {
+		if !valid || (fields["words"].Exists() && len(words) == 0) {
 			valid = false
 			return false
 		}
 		e.words[id] = words
+		e.policies[id] = cfg
 		return true
 	})
 	if !valid || len(e.words) == 0 {

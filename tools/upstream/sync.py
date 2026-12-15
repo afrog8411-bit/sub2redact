@@ -226,7 +226,13 @@ def build(cache, parent, pins, latest, report, run_tests=True):
             from . import regression
         else:
             import regression
-        report["tests"]=regression.run(tree)
+        # A Magpie release outside the selected package set only advances
+        # provenance. Prove this from the candidate Git tree, not timestamps.
+        changed=git(ROOT,"diff","--name-only","-z",parent,result).split(b"\0")
+        if [path for path in changed if path]==[LOCK.as_posix().encode()]:
+            report["tests"]={"passed":True,"scope":"pin only: byte-identical source tree and vendor replay"}
+        else:
+            report["tests"]=regression.run(tree)
         if not report["tests"]["passed"]:
             return "failed"
         if any(path.startswith("frontend/") for path in paths) and not report["tests"].get("frontend_passed"):

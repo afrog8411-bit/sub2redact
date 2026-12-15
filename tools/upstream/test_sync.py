@@ -61,3 +61,42 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(git("ls-tree",oid,"remove"))
             self.assertEqual(old,git("write-tree"))
             self.assertEqual((repo/"base").read_bytes(),b"private edit")
+
+    def test_candidate_ref_is_review_only_and_repeatable(self):
+        if __package__:
+            from . import regression
+        else:
+            import regression
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Path(tmp).resolve()
+            repo=d/"repo"
+            upstream=d/"official"
+            for where in (repo,upstream):
+                where.mkdir()
+                sync.git(where,"init","-q")
+                sync.git(where,"config","user.name","Fixture")
+                sync.git(where,"config","user.email","fixture@example.invalid")
+            def commit(src, value):
+                (src/"test.go").write_bytes(value)
+                sync.git(src,"add","--all")
+                sync.git(src,"commit","-qm","fixture")
+                return sync.git(src,"rev-parse","HEAD").decode().strip()
+            v1=commit(upstream,b"old")
+            v2=commit(upstream,b"new")
+            pins={"sub2api":{"tag":"v1.0.0","commit":v1}}
+            latest={"sub2api":{"tag":"v1.0.1","commit":v2}}
+            (repo/sync.LOCK).parent.mkdir(parents=True)
+            (repo/sync.LOCK).write_bytes(sync.encode(pins))
+            base=commit(repo,b"old")
+            (repo/"test.go").write_bytes(b"local edits")
+            with patch.object(sync,"ROOT",repo), patch.object(sync,"fetch",return_value=upstream), patch.object(regression,"run") as run:
+                run.return_value={"passed":False}
+                self.assertEqual(sync.build(d,base,pins,latest,{"sub2api":{}}),"failed")
+                self.assertEqual(sync.git(repo,"branch","--list","sync/*"),b"")
+                run.return_value={"passed":True}
+                for _ in range(2):
+                    report={"sub2api":{}}
+                    self.assertEqual(sync.build(d,base,pins,latest,report),"candidate")
+                    self.assertEqual(sync.git(repo,"show",report["branch"]+":test.go"),b"new")
+                    self.assertEqual(sync.git(repo,"rev-parse","HEAD").decode().strip(),base)
+                    self.assertEqual((repo/"test.go").read_bytes(),b"local edits")
