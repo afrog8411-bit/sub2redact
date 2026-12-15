@@ -233,6 +233,11 @@ security:
 # 网关配置
 # =============================================================================
 gateway:
+  # Sub2Redact 仅在启动时读取本地文件。功能验单只和程序做摘要比对，不构成远程证明。
+  privacy_receipt_file: ""
+  privacy_words_file: ""
+  privacy_model_dir: ""
+  chat_privacy_pilot: true
   # Minimum max_output_tokens when converting Chat Completions or Anthropic requests to Responses (minimum 16, default 128)
   # Chat Completions 或 Anthropic 请求转换为 Responses 时的最小 max_output_tokens（最小 16，默认 128）
   min_output_tokens: 128

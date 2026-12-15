@@ -1,5 +1,6 @@
 """Validate the isolated Compose project without starting services or printing its environment."""
 import json
+from itertools import product
 import os
 import secrets
 import subprocess
@@ -11,7 +12,7 @@ def check(ok, field):
         raise ValueError('unsafe Compose configuration: ' + field)
 
 
-def verify(config, model, words):
+def verify(config, model, words, receipt=False):
     services = config['services']
     check(config['name'] == 'sub2redact', 'project')
     check(set(services) == {'sub2api', 'redis', 'postgres'}, 'services')
@@ -22,7 +23,7 @@ def verify(config, model, words):
         if name != 'sub2api':
             check(not service.get('ports'), 'database exposure')
         mounts = service['volumes']
-        check(len(mounts) == (1 + int(model) + int(words) if name == 'sub2api' else 1), 'mount count')
+        check(len(mounts) == (1 + int(model) + int(words) + int(receipt) if name == 'sub2api' else 1), 'mount count')
         named = [m['source'] for m in mounts if m['type'] == 'volume']
         check(named == [name + '_data'], 'service volume')
         volume = config['volumes'][named[0]]
@@ -37,7 +38,8 @@ def verify(config, model, words):
     binds = {m['target']: m for m in gateway['volumes'] if m['type'] == 'bind'}
     for enabled, key, target, source in [
         (model, 'GATEWAY_PRIVACY_MODEL_DIR', '/models/astrlink', '/tmp/fixture-model'),
-        (words, 'GATEWAY_PRIVACY_WORDS_FILE', '/run/sub2redact/words.json', '/tmp/fixture.json')]:
+        (words, 'GATEWAY_PRIVACY_WORDS_FILE', '/run/sub2redact/words.json', '/tmp/fixture.json'),
+        (receipt, 'GATEWAY_PRIVACY_RECEIPT_FILE', '/run/sub2redact/receipt.json', '/tmp/receipt.json')]:
         check(env.get(key, '') == (target if enabled else ''), key)
         if enabled:
             mount = binds.pop(target)
@@ -48,15 +50,14 @@ def verify(config, model, words):
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
     env = dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], POSTGRES_PASSWORD=secrets.token_hex(24),
-               ASTRLINK_DIR='/tmp/fixture-model', SUB2REDACT_WORDS_FILE='/tmp/fixture.json')
-    for model in (False, True):
-        for words in (False, True):
-            args = ['docker', 'compose', '--env-file', os.devnull, '-p', 'sub2redact',
-                    '-f', 'deploy/docker-compose.yml', '-f', 'deploy/docker-compose.sub2redact.yml']
-            if model:
-                args += ['-f', 'deploy/docker-compose.astrlink.yml']
-            if words:
-                args += ['-f', 'deploy/docker-compose.words.yml']
-            data = subprocess.check_output(args + ['config', '--format', 'json'], cwd=root, env=env, timeout=30)
-            verify(json.loads(data), model, words)
-            print('Compose isolation passed', 'model', model, 'words', words)
+               ASTRLINK_DIR='/tmp/fixture-model', SUB2REDACT_WORDS_FILE='/tmp/fixture.json',
+               SUB2REDACT_RECEIPT_FILE='/tmp/receipt.json')
+    for model, words, receipt in product((False, True), repeat=3):
+        args = ['docker', 'compose', '--env-file', os.devnull, '-p', 'sub2redact',
+                '-f', 'deploy/docker-compose.yml', '-f', 'deploy/docker-compose.sub2redact.yml']
+        for enabled, name in [(model, 'astrlink'), (words, 'words'), (receipt, 'receipt')]:
+            if enabled:
+                args += ['-f', f'deploy/docker-compose.{name}.yml']
+        data = subprocess.check_output(args + ['config', '--format', 'json'], cwd=root, env=env, timeout=30)
+        verify(json.loads(data), model, words, receipt)
+        print('Compose isolation passed', 'model', model, 'words', words, 'receipt', receipt)

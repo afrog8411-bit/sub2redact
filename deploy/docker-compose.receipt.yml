@@ -1,0 +1,11 @@
+services:
+  sub2api:
+    environment:
+      GATEWAY_PRIVACY_RECEIPT_FILE: /run/sub2redact/receipt.json
+    volumes:
+      - type: bind
+        source: ${SUB2REDACT_RECEIPT_FILE:?set absolute functional receipt path}
+        target: /run/sub2redact/receipt.json
+        read_only: true
+        bind:
+          create_host_path: false

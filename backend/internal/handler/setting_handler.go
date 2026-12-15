@@ -8,6 +8,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/Wei-Shaw/sub2api/internal/privproof"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,17 @@ type SettingHandler struct {
 	settingService           *service.SettingService
 	notificationEmailService *service.NotificationEmailService
 	version                  string
+	commit                   string
+}
+
+// PrivacyBuild takes a snapshot during route registration. Public requests
+// never open a file, hash the binary or echo any data from the receipt.
+func (h *SettingHandler) PrivacyBuild(path string) gin.HandlerFunc {
+	proof := privproof.Snapshot(h.commit, path)
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		response.Success(c, proof)
+	}
 }
 
 // NewSettingHandler 创建公开设置处理器

@@ -111,8 +111,7 @@ class ReleaseCheck(unittest.TestCase):
             self.check()
 
 class PublishedEvidence(unittest.TestCase):
-    def test_rc7_public_receipt_matches_archive(self):
+    def test_rc9_public_receipt_matches_archive(self):
         folder = Path(__file__).resolve().parent
         public = folder.parents[1] / 'frontend/src/features/privacy-proof/stack.json'
-        self.assertEqual(json.loads(public.read_bytes()),
-                         json.loads((folder/'rc7-verified.json').read_bytes()))
+        self.assertEqual(public.read_bytes(), (folder/'rc9-outage.json').read_bytes())

@@ -73,6 +73,7 @@ type Handlers struct {
 
 // BuildInfo contains build-time information
 type BuildInfo struct {
+	Commit    string
 	Version   string
 	BuildType string // "source" for manual builds, "release" for CI builds
 }

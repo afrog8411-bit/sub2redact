@@ -4,6 +4,8 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        COMMIT: ${SUB2REDACT_COMMIT:-unknown}
     container_name: sub2redact-gateway
     ports: !override
       - "127.0.0.1:${SUB2REDACT_PORT:-18080}:8080"
