@@ -255,7 +255,7 @@ func (e *Engine) newScanner(ctx context.Context, protocol string, bodySize int, 
 		p.ctx = context.WithValue(p.ctx, modelKindsKey{}, map[string]string{})
 	}
 	if ctx.Value(ocrPolicyKey{}) == true {
-		p.ocr = &imageScan{memo: make(map[[32]byte]checkedImage), used: make(map[string]string), run: magpie.MaskImage}
+		p.ocr = &imageScan{memo: make(map[[32]byte]checkedImage), used: make(map[string]string), run: magpie.ScopedImageMask(p.scope)}
 	}
 	return &p, nil
 }

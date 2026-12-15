@@ -1,0 +1,15 @@
+services:
+  sub2api:
+    volumes:
+      - type: bind
+        source: "${OCR_LIGHT_DIR:?set OCR_LIGHT_DIR to verified tessdata directory}/eng.traineddata"
+        target: /usr/share/tessdata/eng.traineddata
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${OCR_LIGHT_DIR:?set OCR_LIGHT_DIR to verified tessdata directory}/chi_sim.traineddata"
+        target: /usr/share/tessdata/chi_sim.traineddata
+        read_only: true
+        bind:
+          create_host_path: false

@@ -11,15 +11,41 @@ import os
 from pathlib import Path
 import secrets
 import statistics
+import struct
 import subprocess
 import threading
 import time
+import zlib
 
 import migration_smoke as m
 from handoff import digest, public, require
 from stack_smoke import HOST, MODEL, BACKEND
 
 ADDRESS = 'sample@outlook.com'
+
+
+def distinct_images(original):
+    """Produce ten uploads and one distinct overflow probe from the RC15 fixture."""
+    require(original[:8] == b'\x89PNG\r\n\x1a\n' and original[12:16] == b'IHDR'
+            and original[16:29] == struct.pack('>IIBBBBB', 1920, 1080, 8, 2, 0, 0, 0),
+            'expected non-interlaced RGB8 1920x1080 PNG')
+    compressed = bytearray()
+    offset = 33
+    while offset < len(original):
+        size, kind = struct.unpack_from('>I4s', original, offset)
+        if kind == b'IDAT':
+            compressed.extend(original[offset+8:offset+8+size])
+        offset += 12 + size
+    raw = bytearray(zlib.decompress(compressed))
+    require(len(raw) == 1080 * (1 + 1920 * 3), 'unexpected PNG scanlines')
+    yield original
+    # The last RGB pixel is in the white margin. PNG predictors use only
+    # earlier pixels, so this delta affects exactly that pixel for any filter.
+    for _ in range(10):
+        raw[-3:] = bytes((channel - 1) % 256 for channel in raw[-3:])
+        chunk = b'IDAT' + zlib.compress(raw, 1)
+        yield (original[:33] + struct.pack('>I', len(chunk)-4) + chunk
+               + struct.pack('>I', zlib.crc32(chunk)) + original[-12:])
 
 
 class Provider(m.Provider):
@@ -41,7 +67,7 @@ class Provider(m.Provider):
         self.wfile.write(body)
 
 
-def measure(root, stack, sql, redis_port, dbport, pw, programs, gate):
+def measure(root, stack, sql, redis_port, dbport, pw, programs, gate, *, duplicate=False):
     provider=stack.enter_context(http.server.ThreadingHTTPServer((HOST,0),Provider))
     provider.calls,provider.images=[],[]
     threading.Thread(target=provider.serve_forever,daemon=True).start()
@@ -93,7 +119,10 @@ def measure(root, stack, sql, redis_port, dbport, pw, programs, gate):
                 require(json.loads(body)['choices'][0]['message']['content']=='ok','response')
             return round((time.perf_counter()-start)*1000,2)
     original=programs['upstream'].read_bytes()
-    url='data:image/png;base64,'+base64.b64encode(original).decode()
+    images=[original] if duplicate else list(distinct_images(original))
+    urls=['data:image/png;base64,'+base64.b64encode(image).decode() for image in images]
+    url=urls[0]
+    uploads=[url]*10 if duplicate else urls[:10]
     def visible(image):
         result=subprocess.run(['tesseract','stdin','stdout','-l','eng+chi_sim'],input=image,capture_output=True,
                               env=dict(env,OMP_THREAD_LIMIT='1'),timeout=30,check=True)
@@ -108,6 +137,7 @@ def measure(root, stack, sql, redis_port, dbport, pw, programs, gate):
     baseline=[request() for _ in range(10)]
     pid=app.proc.pid
     peak=[0,0,0]
+    observed=set()
     def rss(p):
         try:
             return int(Path(f'/proc/{p}/statm').read_text().split()[1])*os.sysconf('SC_PAGE_SIZE')
@@ -118,47 +148,55 @@ def measure(root, stack, sql, redis_port, dbport, pw, programs, gate):
         for path in Path(f'/proc/{pid}/task').glob('*/children'):
             with contextlib.suppress(OSError):
                 children.update(path.read_text().split())
+        observed.update(children)
         active=sum(rss(child) for child in children)
         peak[:]=[max(peak[0],len(children)),max(peak[1],active),max(peak[2],rss(pid)+active)]
         return len(children)
     with ThreadPoolExecutor(max_workers=10) as pool:
-        futures=[pool.submit(request,url) for _ in range(10)]
+        futures=[pool.submit(request,upload) for upload in uploads]
         during=[]
         overflow=False
         while not all(f.done() for f in futures):
             readers=sample()
-            if readers==10 and not overflow:
-                request(url,503)
+            if not duplicate and readers==10 and not overflow:
+                request(urls[10],503)
                 overflow=True
             if readers>0 and len(during)<30:
                 during.append(request())
             time.sleep(.025)
         elapsed=[f.result() for f in futures]
-    require(overflow and peak[0]==10,'did not observe 10 simultaneous readers')
-    require(len(provider.images)==10 and all(b!=original for b in provider.images),'unmasked upload')
+    if duplicate:
+        require(peak[0]==1 and len(observed)==1,'expected one shared OCR reader')
+    else:
+        require(overflow and peak[0]==10,'did not observe 10 simultaneous readers')
+    require(len(provider.images)==10 and not set(images).intersection(provider.images),'unmasked upload')
     for output in set(provider.images):
         require(not visible(output),'test address still readable')
     toggle(False,1)
     request(url)
     require(provider.images[-1]==original,'disabled image changed')
     count=len(provider.calls)
+    require(count==2+len(baseline)+10+len(during),'unexpected upstream request count')
     m.until(lambda:int(sql('SELECT count(*) FROM usage_logs'))==count,'usage rows',12)
     app.stop()
-    balance,cost,unique=sql("SELECT (SELECT balance FROM users WHERE email='fixture@example.invalid'),sum(actual_cost),count(distinct request_id) FROM usage_logs").split('|')
+    balance,cost,unique=sql("SELECT (SELECT balance FROM users WHERE email='fixture@example.invalid'),sum(actual_cost),count(distinct request_id) FILTER (WHERE actual_cost>0) FROM usage_logs").split('|')
     require(Decimal(cost)>0 and Decimal(balance)+Decimal(cost)==10 and int(unique)==count,'billing')
     require(ADDRESS.encode() not in (root/'app.log').read_bytes(),'application log marker')
     return dict(environment='isolated_synthetic',sha256=digest(programs['candidate']),fixture_sha256=digest(programs['upstream']),
                 peak_readers=peak[0],ocr_children_peak_rss_mib=round(peak[1]/2**20,2),
                 gateway_plus_children_peak_rss_mib=round(peak[2]/2**20,2),
                 image_ms=sorted(elapsed),baseline_text_ms=baseline,concurrent_text_ms=during,
-                text_median_ms=[statistics.median(baseline),statistics.median(during)],
-                verified_images=10,rejected=3,overflow_status=503,usage_rows=count,reconciled=True)
+                text_median_ms=[statistics.median(baseline),statistics.median(during) if during else None],
+                duplicate=duplicate,distinct_uploads=len(set(uploads)),observed_readers=len(observed),
+                verified_images=10,billed_images=10,rejected=2+int(overflow),
+                overflow_status=503 if overflow else None,usage_rows=count,reconciled=True)
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate',type=Path)
     parser.add_argument('upstream',type=Path,help='synthetic PNG containing only test data')
+    parser.add_argument('--duplicate',action='store_true',help='share one image across ten requests without overflow probe')
     args=parser.parse_args()
     args.gate=args.previous=Path(__file__)
-    print(json.dumps(m.run(args,measure),indent=2))
+    print(json.dumps(m.run(args,lambda *params: measure(*params,duplicate=args.duplicate)),indent=2))

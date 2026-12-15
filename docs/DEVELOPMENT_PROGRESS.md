@@ -1,5 +1,9 @@
 # Sub2Redact 候选版交付与验收
 
+## RC16 并发图片识别复用
+
+同一用户和密钥下的重叠请求只在图片字节、协议、模式及版本一致时共享识别。保留独立脱敏判断、回复映射和用量记录，未增加数据库迁移。新增轻量语言包只读挂载选项。见[服务器隔离对照](../tools/privacy-proof/ocr-performance.md)。
+
 ## RC15 按密钥启用图片 OCR
 
 [使用与部署](../tools/privacy-proof/ocr-install.md) · [10 路 OCR 实测](../tools/privacy-proof/rc15-ocr.json) · [默认兼容性](../tools/privacy-proof/rc15-media.json) · [升级与回退](../tools/privacy-proof/rc15-smoke.json)

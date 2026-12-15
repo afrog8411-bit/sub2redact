@@ -68,6 +68,10 @@ func Mask(ctx context.Context, typ string, data []byte, scan func(string) ([]Spa
 }
 
 func apply(ctx context.Context, typ string, data []byte, img decoded, lines []Line, scan func(string) ([]Span, error)) ([]byte, string, error) {
+	return applyWith(ctx, typ, data, img, lines, scan, cover)
+}
+
+func applyWith(ctx context.Context, typ string, data []byte, img decoded, lines []Line, scan func(string) ([]Span, error), paint func(decoded, []patch) (string, []byte, error)) ([]byte, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -106,7 +110,7 @@ func apply(ctx context.Context, typ string, data []byte, img decoded, lines []Li
 		}
 		boxes = append(boxes, ps...)
 	}
-	t, b, err := cover(img, boxes)
+	t, b, err := paint(img, boxes)
 	if err != nil {
 		return nil, "", err
 	}
