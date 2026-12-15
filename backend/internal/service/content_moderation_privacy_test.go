@@ -16,6 +16,10 @@ import (
 )
 
 func TestContentModerationPrivacyCheck(t *testing.T) {
+	var logOutput bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logOutput, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
 	for _, tc := range []struct {
 		name, mode, action string
 		fail, block        bool
@@ -85,11 +89,15 @@ func TestContentModerationPrivacyCheck(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, decision.Blocked)
 			require.Equal(t, ContentModerationActionHashBlock, decision.Action)
+			require.Empty(t, decision.InputHash)
+			require.NotContains(t, decision.Message, hash)
 			hashLog := requireContentModerationLogCount(t, repo, 2)[1]
 			require.Empty(t, hashLog.InputExcerpt)
 			require.EqualValues(t, 1, auditCalls.Load())
 		})
 	}
+	require.Contains(t, logOutput.String(), "content_moderation.hash_block")
+	require.NotContains(t, logOutput.String(), (ContentModerationInput{Text: "private-sample-prompt"}).Hash())
 }
 
 func TestContentModerationPrivacyKeyword(t *testing.T) {

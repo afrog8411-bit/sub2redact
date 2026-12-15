@@ -108,7 +108,8 @@ func verifiedTime(r gjson.Result, build Build) string {
 	if !r.IsObject() || !unique(r, 0) || r.Get("schema").Str != "sub2redact-stack-v1" ||
 		r.Get("environment").Str != "isolated_synthetic" || r.Get("redis_fsync").Str != "everysec" ||
 		r.Get("executable_sha256").Str != build.Digest || r.Get("build.commit").Str != build.Commit ||
-		r.Get("soak").Raw != "null" || r.Get("build.receipt_match").Type != gjson.False {
+		r.Get("soak").Raw != "null" || r.Get("build.receipt_match").Type != gjson.False ||
+		r.Get("build.tested_utc").Raw != `""` {
 		return ""
 	}
 	for _, path := range []string{"build.binary_checked", "stable_key_guard", "update_guard", "markers_absent", "policy_checked",
@@ -125,6 +126,10 @@ func verifiedTime(r gjson.Result, build Build) string {
 		"rate_limit_retry.attempts": "2", "rate_limit_retry.usage_rows": "1", "prefix.distinct_keys": "3",
 		"programming.mismatched_denied": "8", "programming.interleaved_tools": "2", "programming.turns": "2",
 		"programming.usage_rows": "2", "output_check.usage_delta": "2", "backup.policies": "1",
+		"count_tokens.forwarded": "2", "count_tokens.denied": "4", "count_tokens.usage_delta": "0",
+		"responses_ws.aliases": "3", "responses_ws.successful_turns": "6", "responses_ws.denied": "6",
+		"responses_ws.local_counts": "3", "responses_ws.denied_counts": "6", "responses_ws.usage_delta": "6",
+		"prefix.usage_delta.0": "2", "prefix.usage_delta.1": "1", "prefix.usage_delta.2": "1",
 	} {
 		if r.Get(path).Raw != expected {
 			return ""
@@ -135,14 +140,16 @@ func verifiedTime(r gjson.Result, build Build) string {
 		storage.Get("1").Str != "pg_dump" || storage.Get("2").Str != "redis_rdb" || storage.Get("3").Str != "redis_aof" {
 		return ""
 	}
-	for path, min := range map[string]int64{"migrations": 310, "application_log_parts": 1, "backup.usage": 25,
-		"backup.stats_rows": 2, "prefix.history_bytes": 130000} {
+	for path, min := range map[string]int64{"migrations": 310, "application_log_parts": 1, "backup.usage": 31,
+		"backup.stats_rows": 4, "prefix.history_bytes": 130000, "prefix.shared_bytes": 130000} {
 		n := r.Get(path)
 		if n.Type != gjson.Number || n.Int() < min || n.Float() != float64(n.Int()) {
 			return ""
 		}
 	}
-	if r.Get("backup.migrations").Raw != r.Get("migrations").Raw {
+	if r.Get("backup.migrations").Raw != r.Get("migrations").Raw ||
+		r.Get("prefix.shared_bytes").Int() < r.Get("prefix.history_bytes").Int() || r.Get("prefix.shared_bytes").Int() > 2<<20 ||
+		!r.Get("prefix.usage_delta").IsArray() || len(r.Get("prefix.usage_delta").Array()) != 3 {
 		return ""
 	}
 	tested, err := time.Parse(time.RFC3339Nano, r.Get("tested_utc").Str)

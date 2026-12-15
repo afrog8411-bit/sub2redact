@@ -1082,9 +1082,12 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 				"group_id", contentModerationLogGroupID(input.GroupID),
 				"endpoint", input.Endpoint,
 				"protocol", input.Protocol,
-				"input_hash", hashText)
+				"input_hash", moderationDiagnostic(ctx, hashText))
 			message := cfg.BlockMessage
-			if message != "" {
+			visibleHash := hashText
+			if input.privacyProtected {
+				visibleHash = ""
+			} else if message != "" {
 				message = fmt.Sprintf("%s（hash: %s）", message, hashText)
 			}
 			scores := map[string]float64{"hash": 1.0}
@@ -1096,7 +1099,7 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 				Flagged:    true,
 				Message:    message,
 				StatusCode: cfg.BlockStatus,
-				InputHash:  hashText,
+				InputHash:  visibleHash,
 				Action:     ContentModerationActionHashBlock,
 			}, nil
 		}
