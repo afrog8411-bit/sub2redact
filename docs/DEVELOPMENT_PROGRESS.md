@@ -4,6 +4,10 @@
 
 [受测提交](https://github.com/afrog8411-bit/sub2redact/commit/5078bf89f307a023c0d79377a8f26f2e3cbf7209) 位于 `dev/privacy-boundary-m0`。Git 远端回读已确认。发布源码、运行包和验收记录分开核对，后续文档提交不会改变受测程序的提交号。未合入主分支，未连接生产或付费模型。
 
+[安装与验收](../tools/privacy-proof/RELEASE.md) · [交付物清单](../tools/privacy-proof/rc10-artifacts.json) · [包和源码的 SHA-256](../tools/privacy-proof/RC10-SHA256SUMS.txt)
+
+Windows x64 ZIP 为 115.39 MiB，Linux x64 tar.gz 为 204.60 MiB。两包均包含对应平台的候选及回滚程序、两份源码、许可声明、验单和离线检查工具。分别在 Windows、Linux 全新目录中解压并运行包内检查，核对 67 和 68 个文件。另检查 Linux 程序执行权限、两份镜像内的程序和版本。交付包不含个人词表、模型权重、账号凭据或生产数据。独立验收范围、不能证明的事项和本地上游跟进机制详见下文。
+
 | 验收项目 | 记录 |
 | --- | --- |
 | Windows 整栈 | [功能验单](../tools/privacy-proof/rc10-verified.json)。310 项迁移，公开程序摘要核对，缺失与格式错误的固定密钥均在启动前拒绝。真实 Codex、Claude Code 连接回环模拟上游。Nginx 七种结果，数据库恢复 48 条用量、1 条显式策略、4 行统计。 |
@@ -13,13 +17,18 @@
 | Linux 容器与回滚 | [容器验单](../tools/privacy-proof/rc10-linux-container.json) 核对 31 条用量及正式镜像程序摘要。[回滚镜像](../tools/privacy-proof/rc10-linux-recovery.json) 单独完成容器验证。用镜像内两个原生程序进行[隔离回退和切回](../tools/privacy-proof/rc10-linux-rollback.json)，恢复 37 条用量。 |
 | Compose 重建 | [无模型](../tools/privacy-proof/rc10-compose-standard.json) 及 [模型加词表](../tools/privacy-proof/rc10-compose.json) 两种配置，验证真实入口脚本、非 root 用户、PostgreSQL 18 命名卷、Redis 8、首次自动安装与强制重建。实测项目使用独立内部网络和临时卷，不发布宿主机端口。另有 8 种模型、词表、验单组合的静态核对。 |
 | 默认规则 | [Windows](../tools/privacy-proof/rc10-standard.json) 和 [Linux](../tools/privacy-proof/rc10-linux-standard.json) 都完成未安装模型时的协议回归、失效模式校验及恢复，分别核对 29 条生成用量，无增强策略记录。 |
+| Windows 30 分钟 | [首轮失败](../tools/privacy-proof/rc10-first-load.json) 有 31 次依赖探测超时。[便携版独立复测](../tools/privacy-proof/rc10-duration.json) 3,502 次转发、98 次拒绝、3,502 条用量，四项探测零错误。4 KiB 完整回环 P95 为 32.006 ms。 |
+| Linux 30 分钟 | [三核长测](../tools/privacy-proof/rc10-linux-duration.json) 使用镜像内同一程序，1,800 秒、3,502 次转发、98 次拒绝、3,502 条用量，四项探测零错误。4 KiB 完整回环 P95 为 8.084 ms。网关、Redis、PostgreSQL 同时采样最高 437.67 MiB，含数据库缓存。 |
 | 审核留存 | [独立存储验单](../tools/privacy-proof/rc10-audit-stores.json)。四项测试核对同步与异步摘要、密文任务、有效期、跨任务拒绝、带密钥的审核指纹及删除。仅对指定合成标记的检查结果负责。 |
 | 代码回归 | Go 1.27.5，Windows 完整 unit 组 66 个测试包通过。Linux 隐私包 20 轮竞态检查通过。Vue 399 个文件、3,416 项测试通过，类型检查、生产构建和改动页面 ESLint 通过。 |
+| 发布工具 | Linux 上 71 项隐私验收工具测试和 12 项发布矩阵测试通过。Windows 运行前者通过 70 项，Linux 权限检查在 Linux 实测。原版发布矩阵在 Windows 的路径与可执行位校验未通过，使用其目标 Linux 环境复测通过。Compose、运行资源和 Caddyfile 脚本检查通过。未把远端 CI 视为已通过。 |
 | 数据库及限流集成 | 在 Windows 下用 Go overlay 替换三个容器启动夹具，保持原测试内容、迁移和断言。仅使用回环 PostgreSQL 18 和 Redis 8。仓储 1,754、限流 10、认证路由 137 项通过，含子测试。上游 `TestGetAccountsLoadBatch` 自带跳过，未计为通过。测试代理曾导致三个本机模拟请求失败，单独对照复现后清除强制 HTTP 代理，仓储组复跑通过。未运行需要外站的 TLS 诊断。 |
 
 ### 构建与维护
 
 Windows 交付程序使用 `-trimpath` 和 `-tags=embed,timetzdata`。中间版本仅使用 `-trimpath` 时，离开开发环境会找不到上海时区。修复后对两份程序重新核对便携性、提交和摘要并复跑功能检查。Linux 镜像使用系统时区数据库，提取出的 Linux 程序在宿主机单独运行时也需要 tzdata。两平台均未签名。
+
+运行包请从[安装说明](../tools/privacy-proof/RELEASE.md)开始。程序提交固定，后续校验、安装脚本、Windows 构建参数、测试证据和说明是独立交付材料。Windows 打包脚本和 GoReleaser 的构建参数均保留时区数据库，离线工具复核可执行程序内的声明。GitHub 只上传源代码、说明和不含正文的测试记录，程序、镜像和截图随本地运行包提供。
 
 当前 Linux 镜像来自 5078bf8 的仓库多阶段 Dockerfile，运行依赖从官方 Alpine 主仓下载并交给 apk 离线验证。回滚镜像基于 71c54a8，原在线构建下载停滞后取消，仅向 Dockerfile 的两处 apk 安装添加[只读离线仓库挂载](../tools/privacy-proof/rc10-recovery.patch)，应用及前端代码未修改。两份镜像分别核验导出文件内的配置、层摘要及实际程序内容。
 
@@ -36,9 +45,16 @@ Windows 交付程序使用 `-trimpath` 和 `-tags=embed,timetzdata`。中间版�
 - 0c0957e 保护 Gemini、Antigravity 的错误与重试，限制上游模型名写入账号冷却记录。8c4aae7 加入公开运行摘要与本地功能验单的启动校验。Edge 对 360 和 1440 像素宽度的模拟页面回归通过，前端关键组 34 文件、708 项通过，类型检查、构建通过。
 - bdf304c 冻结了独立编写的 1,824 条合成样本。标准首轮电话、姓名、地址精确召回率分别为 81.25%、60.94%、41.41%。增强首轮仍有 2 个姓名完全漏过。两种模式均阻断 160/160 条凭据。7d6fe85 修复后，两种模式各 1,024 项实体精确命中并还原，640 个负例未改动，160 个凭据阻断。复测已属于回归，真实语料仍可能漏检。
 - Linux 竞态检测通过，含 20 轮隔离、取消和标记冲突。Windows 三线程、Go 软内存上限 1536 MiB，4 KiB 并发 4 的标准冷请求 P95 为 1.545 ms。增强成功的 52 次 P95 为 1.210 秒，另 52 次返回 503，未证明四路容量。
-- 固定密钥守卫、审核风险指纹升级及旧摘要兼容的单测通过。下一阶段复核整栈中的密钥错误、受保护版本切换、正式容器、长测和制品配对。Cursor 实机和真实供应商缓存命中率尚无证据。
+- 固定密钥、审核指纹升级以及旧摘要兼容测试通过。后续整栈中的启动拒绝、受保护版本切换、正式容器及长测结果见上表。
 
-## Linux amd64 隔离验收
+### 尚未验证与上线限制
+
+- 服务端和有权限的运营者仍可接触原文。开源与自报文件摘要不等同于远程证明。自动脱敏可能漏检，不能保证完全匿名、无法读取或零留存。
+- 真实供应商、生产代理、外部审核和告警、崩溃转储及既有备份均未用生产流量验证。身份、计费、风险标签及部分网络元数据仍有业务用途。只对[留存矩阵](../tools/privacy-proof/retention-matrix.md)列出的合成标记及观察面负责。
+- [Cursor](../tools/privacy-proof/cursor-compatibility.md) 实机、跨实例缓存收益和真实三核 4 GB 机器的峰值负载未验收。服务端只接收已适配的文本协议，图片、附件、隐式历史和未知结构会拒绝。增强并发 4 的突发测试只接纳 52/104 次。详见[性能](../tools/privacy-proof/performance.md)与[质量评测](../tools/privacy-proof/quality.md)。
+- 定位为可部署到独立环境的候选版。未实施生产灰度、主分支合并、公开二进制发布或第三方背书。上线前按[部署与回退](../tools/privacy-proof/chat-pilot.md)核对配置、恢复备份、合成巡检和容量。
+
+## 历史版本 · Linux amd64 隔离验收
 
 源码 8826597，Go 1.27.5，CGO_ENABLED=0，embed 前端。WSL 原生程序与独立非 root 容器运行同一二进制。容器使用 scratch、只读根文件系统、临时数据区、主机回环网络、只读时区和 CA 文件。首次容器启动因缺少上海时区失败，补挂后通过。Docker Hub 连接被拒绝，尚未验收官方 Dockerfile 的 Alpine 多阶段构建。容器仅用于隔离测试。
 

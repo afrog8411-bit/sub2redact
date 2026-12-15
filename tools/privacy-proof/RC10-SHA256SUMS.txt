@@ -1,0 +1,4 @@
+5154710a3bc4ba48e136e5afcdea519d3a9a0020afc1b3a17f7ee5676d00265f  Sub2Redact-RC10-windows-amd64.zip
+fb0d2b90c7523e0633f34b601460ede3b88b6b289f91cbcd3fdc1b2f49f041e7  Sub2Redact-RC10-linux-amd64.tar.gz
+07d425b549ed628f913dbcf6781d76ccc03c4302e90673e124732992b2fa3c74  sub2redact-source-5078bf8.zip
+ad331ef107718110ede447355b846668ed381febb98e506eaa33b3a8ec09a5f1  sub2redact-source-71c54a8.zip

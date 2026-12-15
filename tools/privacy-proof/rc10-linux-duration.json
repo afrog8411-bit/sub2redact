@@ -1,0 +1,1170 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "build": {
+    "commit": "5078bf89f307a023c0d79377a8f26f2e3cbf7209",
+    "binary_checked": true,
+    "receipt_match": true,
+    "tested_utc": "2026-12-15T06:15:12.597676Z"
+  },
+  "stable_key_guard": true,
+  "browser": null,
+  "programming": {
+    "interleaved_tools": 2,
+    "turns": 2,
+    "usage_rows": 2,
+    "mismatched_denied": 8,
+    "restored": true
+  },
+  "output_check": {
+    "structured": true,
+    "blocked_enum": true,
+    "error_sanitized": true,
+    "usage_delta": 2
+  },
+  "responses_ws": {
+    "aliases": 3,
+    "successful_turns": 6,
+    "denied": 6,
+    "local_counts": 3,
+    "denied_counts": 6,
+    "usage_delta": 6
+  },
+  "application_log_parts": 1,
+  "metadata_checked": true,
+  "count_tokens": {
+    "forwarded": 2,
+    "denied": 4,
+    "usage_delta": 0
+  },
+  "compressed_retry": true,
+  "container_image": null,
+  "release_image": false,
+  "backup": {
+    "migrations": 310,
+    "usage": 3533,
+    "policies": 1,
+    "stats_rows": 4,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": null,
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T08:04:12.877978+00:00",
+  "executable_sha256": "5476ce567d86ee372fe5c35e872ee7faa487ce12fa422e7acc9bc131b2090eb0",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "rate_limit_retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 1800.0,
+    "forwarded": 3502,
+    "denied": 98,
+    "usage": 3502,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 225.91,
+        "peak_mib": 225.91
+      },
+      {
+        "current_mib": 243.43,
+        "peak_mib": 243.43
+      },
+      {
+        "current_mib": 250.39,
+        "peak_mib": 250.39
+      },
+      {
+        "current_mib": 253.95,
+        "peak_mib": 253.95
+      },
+      {
+        "current_mib": 254.43,
+        "peak_mib": 254.43
+      },
+      {
+        "current_mib": 254.47,
+        "peak_mib": 254.47
+      },
+      {
+        "current_mib": 254.5,
+        "peak_mib": 254.5
+      },
+      {
+        "current_mib": 254.51,
+        "peak_mib": 254.51
+      },
+      {
+        "current_mib": 254.52,
+        "peak_mib": 254.52
+      },
+      {
+        "current_mib": 254.53,
+        "peak_mib": 254.53
+      },
+      {
+        "current_mib": 254.61,
+        "peak_mib": 254.61
+      },
+      {
+        "current_mib": 254.62,
+        "peak_mib": 254.62
+      },
+      {
+        "current_mib": 254.63,
+        "peak_mib": 254.63
+      },
+      {
+        "current_mib": 254.71,
+        "peak_mib": 254.71
+      },
+      {
+        "current_mib": 255.33,
+        "peak_mib": 255.33
+      },
+      {
+        "current_mib": 255.34,
+        "peak_mib": 255.34
+      },
+      {
+        "current_mib": 255.35,
+        "peak_mib": 255.35
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      },
+      {
+        "current_mib": 255.61,
+        "peak_mib": 255.61
+      }
+    ],
+    "p95_ms": {
+      "1": 8.239,
+      "4": 8.084,
+      "32": 13.86,
+      "128": 18.706
+    },
+    "resources": {
+      "mem_total_mib": 2908.609375,
+      "samples": [
+        {
+          "elapsed_s": 0.0,
+          "gateway": {
+            "memory_mib": 225.91,
+            "cpu_s": 0.81,
+            "cpu_delta_s": 0.0,
+            "cpu_pct": null
+          },
+          "postgres": {
+            "memory_mib": 158.035,
+            "cpu_s": 2.689356,
+            "cpu_delta_s": 0.0,
+            "cpu_pct": null
+          },
+          "redis": {
+            "memory_mib": 9.152,
+            "cpu_s": 0.089746,
+            "cpu_delta_s": 0.0,
+            "cpu_pct": null
+          },
+          "total": {
+            "memory_mib": 393.097,
+            "cpu_s": 3.589102,
+            "cpu_delta_s": 0.0,
+            "cpu_pct": null
+          }
+        },
+        {
+          "elapsed_s": 59.021395,
+          "gateway": {
+            "memory_mib": 243.43,
+            "cpu_s": 1.98,
+            "cpu_delta_s": 1.17,
+            "cpu_pct": 1.982
+          },
+          "postgres": {
+            "memory_mib": 161.961,
+            "cpu_s": 3.332563,
+            "cpu_delta_s": 0.643207,
+            "cpu_pct": 1.09
+          },
+          "redis": {
+            "memory_mib": 9.527,
+            "cpu_s": 0.288633,
+            "cpu_delta_s": 0.198887,
+            "cpu_pct": 0.337
+          },
+          "total": {
+            "memory_mib": 414.918,
+            "cpu_s": 5.601196,
+            "cpu_delta_s": 2.012094,
+            "cpu_pct": 3.409
+          }
+        },
+        {
+          "elapsed_s": 119.024917,
+          "gateway": {
+            "memory_mib": 250.39,
+            "cpu_s": 3.18,
+            "cpu_delta_s": 2.37,
+            "cpu_pct": 2.0
+          },
+          "postgres": {
+            "memory_mib": 163.207,
+            "cpu_s": 3.934707,
+            "cpu_delta_s": 1.245351,
+            "cpu_pct": 1.004
+          },
+          "redis": {
+            "memory_mib": 9.527,
+            "cpu_s": 0.497545,
+            "cpu_delta_s": 0.407799,
+            "cpu_pct": 0.348
+          },
+          "total": {
+            "memory_mib": 423.124,
+            "cpu_s": 7.612252,
+            "cpu_delta_s": 4.02315,
+            "cpu_pct": 3.352
+          }
+        },
+        {
+          "elapsed_s": 179.029034,
+          "gateway": {
+            "memory_mib": 253.95,
+            "cpu_s": 4.34,
+            "cpu_delta_s": 3.53,
+            "cpu_pct": 1.933
+          },
+          "postgres": {
+            "memory_mib": 166.559,
+            "cpu_s": 4.521312,
+            "cpu_delta_s": 1.831956,
+            "cpu_pct": 0.978
+          },
+          "redis": {
+            "memory_mib": 9.527,
+            "cpu_s": 0.704527,
+            "cpu_delta_s": 0.614781,
+            "cpu_pct": 0.345
+          },
+          "total": {
+            "memory_mib": 430.036,
+            "cpu_s": 9.565839,
+            "cpu_delta_s": 5.976737,
+            "cpu_pct": 3.256
+          }
+        },
+        {
+          "elapsed_s": 239.034316,
+          "gateway": {
+            "memory_mib": 254.43,
+            "cpu_s": 5.51,
+            "cpu_delta_s": 4.7,
+            "cpu_pct": 1.95
+          },
+          "postgres": {
+            "memory_mib": 167.102,
+            "cpu_s": 5.105806,
+            "cpu_delta_s": 2.41645,
+            "cpu_pct": 0.974
+          },
+          "redis": {
+            "memory_mib": 9.527,
+            "cpu_s": 0.911549,
+            "cpu_delta_s": 0.821803,
+            "cpu_pct": 0.345
+          },
+          "total": {
+            "memory_mib": 431.059,
+            "cpu_s": 11.527355,
+            "cpu_delta_s": 7.938253,
+            "cpu_pct": 3.269
+          }
+        },
+        {
+          "elapsed_s": 299.038841,
+          "gateway": {
+            "memory_mib": 254.47,
+            "cpu_s": 6.75,
+            "cpu_delta_s": 5.94,
+            "cpu_pct": 2.067
+          },
+          "postgres": {
+            "memory_mib": 152.336,
+            "cpu_s": 5.781546,
+            "cpu_delta_s": 3.09219,
+            "cpu_pct": 1.126
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 1.153829,
+            "cpu_delta_s": 1.064083,
+            "cpu_pct": 0.404
+          },
+          "total": {
+            "memory_mib": 416.458,
+            "cpu_s": 13.685375,
+            "cpu_delta_s": 10.096273,
+            "cpu_pct": 3.596
+          }
+        },
+        {
+          "elapsed_s": 359.043297,
+          "gateway": {
+            "memory_mib": 254.5,
+            "cpu_s": 7.93,
+            "cpu_delta_s": 7.12,
+            "cpu_pct": 1.967
+          },
+          "postgres": {
+            "memory_mib": 153.109,
+            "cpu_s": 6.404165,
+            "cpu_delta_s": 3.714809,
+            "cpu_pct": 1.038
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 1.358362,
+            "cpu_delta_s": 1.268616,
+            "cpu_pct": 0.341
+          },
+          "total": {
+            "memory_mib": 417.262,
+            "cpu_s": 15.692527,
+            "cpu_delta_s": 12.103425,
+            "cpu_pct": 3.345
+          }
+        },
+        {
+          "elapsed_s": 419.047513,
+          "gateway": {
+            "memory_mib": 254.51,
+            "cpu_s": 9.1,
+            "cpu_delta_s": 8.29,
+            "cpu_pct": 1.95
+          },
+          "postgres": {
+            "memory_mib": 169.684,
+            "cpu_s": 7.010582,
+            "cpu_delta_s": 4.321226,
+            "cpu_pct": 1.011
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 1.556635,
+            "cpu_delta_s": 1.466889,
+            "cpu_pct": 0.33
+          },
+          "total": {
+            "memory_mib": 433.846,
+            "cpu_s": 17.667217,
+            "cpu_delta_s": 14.078115,
+            "cpu_pct": 3.291
+          }
+        },
+        {
+          "elapsed_s": 479.052655,
+          "gateway": {
+            "memory_mib": 254.52,
+            "cpu_s": 10.25,
+            "cpu_delta_s": 9.44,
+            "cpu_pct": 1.917
+          },
+          "postgres": {
+            "memory_mib": 170.742,
+            "cpu_s": 7.605951,
+            "cpu_delta_s": 4.916595,
+            "cpu_pct": 0.992
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 1.756436,
+            "cpu_delta_s": 1.66669,
+            "cpu_pct": 0.333
+          },
+          "total": {
+            "memory_mib": 434.915,
+            "cpu_s": 19.612387,
+            "cpu_delta_s": 16.023285,
+            "cpu_pct": 3.242
+          }
+        },
+        {
+          "elapsed_s": 539.056179,
+          "gateway": {
+            "memory_mib": 254.53,
+            "cpu_s": 11.43,
+            "cpu_delta_s": 10.62,
+            "cpu_pct": 1.967
+          },
+          "postgres": {
+            "memory_mib": 171.68,
+            "cpu_s": 8.174621,
+            "cpu_delta_s": 5.485265,
+            "cpu_pct": 0.948
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 1.956686,
+            "cpu_delta_s": 1.86694,
+            "cpu_pct": 0.334
+          },
+          "total": {
+            "memory_mib": 435.862,
+            "cpu_s": 21.561307,
+            "cpu_delta_s": 17.972205,
+            "cpu_pct": 3.248
+          }
+        },
+        {
+          "elapsed_s": 599.062289,
+          "gateway": {
+            "memory_mib": 254.61,
+            "cpu_s": 12.67,
+            "cpu_delta_s": 11.86,
+            "cpu_pct": 2.066
+          },
+          "postgres": {
+            "memory_mib": 172.418,
+            "cpu_s": 8.828326,
+            "cpu_delta_s": 6.13897,
+            "cpu_pct": 1.089
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 2.196625,
+            "cpu_delta_s": 2.106879,
+            "cpu_pct": 0.4
+          },
+          "total": {
+            "memory_mib": 436.68,
+            "cpu_s": 23.694951,
+            "cpu_delta_s": 20.105849,
+            "cpu_pct": 3.556
+          }
+        },
+        {
+          "elapsed_s": 659.06657,
+          "gateway": {
+            "memory_mib": 254.62,
+            "cpu_s": 13.86,
+            "cpu_delta_s": 13.05,
+            "cpu_pct": 1.983
+          },
+          "postgres": {
+            "memory_mib": 172.355,
+            "cpu_s": 9.419149,
+            "cpu_delta_s": 6.729793,
+            "cpu_pct": 0.985
+          },
+          "redis": {
+            "memory_mib": 9.652,
+            "cpu_s": 2.407751,
+            "cpu_delta_s": 2.318005,
+            "cpu_pct": 0.352
+          },
+          "total": {
+            "memory_mib": 436.628,
+            "cpu_s": 25.6869,
+            "cpu_delta_s": 22.097798,
+            "cpu_pct": 3.32
+          }
+        },
+        {
+          "elapsed_s": 719.068814,
+          "gateway": {
+            "memory_mib": 254.63,
+            "cpu_s": 15.02,
+            "cpu_delta_s": 14.21,
+            "cpu_pct": 1.933
+          },
+          "postgres": {
+            "memory_mib": 173.262,
+            "cpu_s": 10.004062,
+            "cpu_delta_s": 7.314706,
+            "cpu_pct": 0.975
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 2.615332,
+            "cpu_delta_s": 2.525586,
+            "cpu_pct": 0.346
+          },
+          "total": {
+            "memory_mib": 437.669,
+            "cpu_s": 27.639394,
+            "cpu_delta_s": 24.050292,
+            "cpu_pct": 3.254
+          }
+        },
+        {
+          "elapsed_s": 779.074991,
+          "gateway": {
+            "memory_mib": 254.71,
+            "cpu_s": 16.16,
+            "cpu_delta_s": 15.35,
+            "cpu_pct": 1.9
+          },
+          "postgres": {
+            "memory_mib": 168.062,
+            "cpu_s": 10.574093,
+            "cpu_delta_s": 7.884737,
+            "cpu_pct": 0.95
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 2.820824,
+            "cpu_delta_s": 2.731078,
+            "cpu_pct": 0.342
+          },
+          "total": {
+            "memory_mib": 432.55,
+            "cpu_s": 29.554917,
+            "cpu_delta_s": 25.965815,
+            "cpu_pct": 3.192
+          }
+        },
+        {
+          "elapsed_s": 839.078301,
+          "gateway": {
+            "memory_mib": 255.33,
+            "cpu_s": 17.31,
+            "cpu_delta_s": 16.5,
+            "cpu_pct": 1.917
+          },
+          "postgres": {
+            "memory_mib": 168.465,
+            "cpu_s": 11.158189,
+            "cpu_delta_s": 8.468833,
+            "cpu_pct": 0.973
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 3.025871,
+            "cpu_delta_s": 2.936125,
+            "cpu_pct": 0.342
+          },
+          "total": {
+            "memory_mib": 433.572,
+            "cpu_s": 31.49406,
+            "cpu_delta_s": 27.904958,
+            "cpu_pct": 3.232
+          }
+        },
+        {
+          "elapsed_s": 899.082881,
+          "gateway": {
+            "memory_mib": 255.34,
+            "cpu_s": 18.52,
+            "cpu_delta_s": 17.71,
+            "cpu_pct": 2.017
+          },
+          "postgres": {
+            "memory_mib": 163.535,
+            "cpu_s": 11.794053,
+            "cpu_delta_s": 9.104697,
+            "cpu_pct": 1.06
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 3.266158,
+            "cpu_delta_s": 3.176412,
+            "cpu_pct": 0.4
+          },
+          "total": {
+            "memory_mib": 428.653,
+            "cpu_s": 33.580211,
+            "cpu_delta_s": 29.991109,
+            "cpu_pct": 3.477
+          }
+        },
+        {
+          "elapsed_s": 959.088217,
+          "gateway": {
+            "memory_mib": 255.35,
+            "cpu_s": 19.68,
+            "cpu_delta_s": 18.87,
+            "cpu_pct": 1.933
+          },
+          "postgres": {
+            "memory_mib": 164.207,
+            "cpu_s": 12.393446,
+            "cpu_delta_s": 9.70409,
+            "cpu_pct": 0.999
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 3.468756,
+            "cpu_delta_s": 3.37901,
+            "cpu_pct": 0.338
+          },
+          "total": {
+            "memory_mib": 429.334,
+            "cpu_s": 35.542202,
+            "cpu_delta_s": 31.9531,
+            "cpu_pct": 3.27
+          }
+        },
+        {
+          "elapsed_s": 1019.092561,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 20.85,
+            "cpu_delta_s": 20.04,
+            "cpu_pct": 1.95
+          },
+          "postgres": {
+            "memory_mib": 164.645,
+            "cpu_s": 12.957819,
+            "cpu_delta_s": 10.268463,
+            "cpu_pct": 0.941
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 3.668834,
+            "cpu_delta_s": 3.579088,
+            "cpu_pct": 0.333
+          },
+          "total": {
+            "memory_mib": 430.032,
+            "cpu_s": 37.476653,
+            "cpu_delta_s": 33.887551,
+            "cpu_pct": 3.224
+          }
+        },
+        {
+          "elapsed_s": 1079.098551,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 22.0,
+            "cpu_delta_s": 21.19,
+            "cpu_pct": 1.916
+          },
+          "postgres": {
+            "memory_mib": 164.699,
+            "cpu_s": 13.527641,
+            "cpu_delta_s": 10.838285,
+            "cpu_pct": 0.95
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 3.870215,
+            "cpu_delta_s": 3.780469,
+            "cpu_pct": 0.336
+          },
+          "total": {
+            "memory_mib": 430.087,
+            "cpu_s": 39.397856,
+            "cpu_delta_s": 35.808754,
+            "cpu_pct": 3.202
+          }
+        },
+        {
+          "elapsed_s": 1139.099958,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 23.19,
+            "cpu_delta_s": 22.38,
+            "cpu_pct": 1.983
+          },
+          "postgres": {
+            "memory_mib": 165.098,
+            "cpu_s": 14.127564,
+            "cpu_delta_s": 11.438208,
+            "cpu_pct": 1.0
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 4.076407,
+            "cpu_delta_s": 3.986661,
+            "cpu_pct": 0.344
+          },
+          "total": {
+            "memory_mib": 430.485,
+            "cpu_s": 41.393971,
+            "cpu_delta_s": 37.804869,
+            "cpu_pct": 3.327
+          }
+        },
+        {
+          "elapsed_s": 1199.104453,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 24.43,
+            "cpu_delta_s": 23.62,
+            "cpu_pct": 2.067
+          },
+          "postgres": {
+            "memory_mib": 168.371,
+            "cpu_s": 14.790401,
+            "cpu_delta_s": 12.101045,
+            "cpu_pct": 1.105
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 4.315739,
+            "cpu_delta_s": 4.225993,
+            "cpu_pct": 0.399
+          },
+          "total": {
+            "memory_mib": 433.758,
+            "cpu_s": 43.53614,
+            "cpu_delta_s": 39.947038,
+            "cpu_pct": 3.57
+          }
+        },
+        {
+          "elapsed_s": 1259.109018,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 25.6,
+            "cpu_delta_s": 24.79,
+            "cpu_pct": 1.95
+          },
+          "postgres": {
+            "memory_mib": 168.551,
+            "cpu_s": 15.399759,
+            "cpu_delta_s": 12.710403,
+            "cpu_pct": 1.016
+          },
+          "redis": {
+            "memory_mib": 9.777,
+            "cpu_s": 4.519164,
+            "cpu_delta_s": 4.429418,
+            "cpu_pct": 0.339
+          },
+          "total": {
+            "memory_mib": 433.938,
+            "cpu_s": 45.518923,
+            "cpu_delta_s": 41.929821,
+            "cpu_pct": 3.304
+          }
+        },
+        {
+          "elapsed_s": 1319.113571,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 26.78,
+            "cpu_delta_s": 25.97,
+            "cpu_pct": 1.967
+          },
+          "postgres": {
+            "memory_mib": 168.844,
+            "cpu_s": 15.981109,
+            "cpu_delta_s": 13.291753,
+            "cpu_pct": 0.969
+          },
+          "redis": {
+            "memory_mib": 9.902,
+            "cpu_s": 4.718624,
+            "cpu_delta_s": 4.628878,
+            "cpu_pct": 0.332
+          },
+          "total": {
+            "memory_mib": 434.356,
+            "cpu_s": 47.479733,
+            "cpu_delta_s": 43.890631,
+            "cpu_pct": 3.268
+          }
+        },
+        {
+          "elapsed_s": 1379.119683,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 27.99,
+            "cpu_delta_s": 27.18,
+            "cpu_pct": 2.016
+          },
+          "postgres": {
+            "memory_mib": 169.305,
+            "cpu_s": 16.580746,
+            "cpu_delta_s": 13.89139,
+            "cpu_pct": 0.999
+          },
+          "redis": {
+            "memory_mib": 9.902,
+            "cpu_s": 4.928186,
+            "cpu_delta_s": 4.83844,
+            "cpu_pct": 0.349
+          },
+          "total": {
+            "memory_mib": 434.817,
+            "cpu_s": 49.498932,
+            "cpu_delta_s": 45.90983,
+            "cpu_pct": 3.365
+          }
+        },
+        {
+          "elapsed_s": 1439.123619,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 29.27,
+            "cpu_delta_s": 28.46,
+            "cpu_pct": 2.133
+          },
+          "postgres": {
+            "memory_mib": 169.82,
+            "cpu_s": 17.260208,
+            "cpu_delta_s": 14.570852,
+            "cpu_pct": 1.132
+          },
+          "redis": {
+            "memory_mib": 9.902,
+            "cpu_s": 5.156732,
+            "cpu_delta_s": 5.066986,
+            "cpu_pct": 0.381
+          },
+          "total": {
+            "memory_mib": 435.333,
+            "cpu_s": 51.68694,
+            "cpu_delta_s": 48.097838,
+            "cpu_pct": 3.646
+          }
+        },
+        {
+          "elapsed_s": 1499.127151,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 30.6,
+            "cpu_delta_s": 29.79,
+            "cpu_pct": 2.217
+          },
+          "postgres": {
+            "memory_mib": 167.777,
+            "cpu_s": 17.960971,
+            "cpu_delta_s": 15.271615,
+            "cpu_pct": 1.168
+          },
+          "redis": {
+            "memory_mib": 9.902,
+            "cpu_s": 5.412772,
+            "cpu_delta_s": 5.323026,
+            "cpu_pct": 0.427
+          },
+          "total": {
+            "memory_mib": 433.29,
+            "cpu_s": 53.973743,
+            "cpu_delta_s": 50.384641,
+            "cpu_pct": 3.811
+          }
+        },
+        {
+          "elapsed_s": 1559.132219,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 31.83,
+            "cpu_delta_s": 31.02,
+            "cpu_pct": 2.05
+          },
+          "postgres": {
+            "memory_mib": 168.121,
+            "cpu_s": 18.578726,
+            "cpu_delta_s": 15.88937,
+            "cpu_pct": 1.03
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 5.629142,
+            "cpu_delta_s": 5.539396,
+            "cpu_pct": 0.361
+          },
+          "total": {
+            "memory_mib": 433.758,
+            "cpu_s": 56.037868,
+            "cpu_delta_s": 52.448766,
+            "cpu_pct": 3.44
+          }
+        },
+        {
+          "elapsed_s": 1619.138257,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 33.02,
+            "cpu_delta_s": 32.21,
+            "cpu_pct": 1.983
+          },
+          "postgres": {
+            "memory_mib": 168.508,
+            "cpu_s": 19.158577,
+            "cpu_delta_s": 16.469221,
+            "cpu_pct": 0.966
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 5.82804,
+            "cpu_delta_s": 5.738294,
+            "cpu_pct": 0.331
+          },
+          "total": {
+            "memory_mib": 434.145,
+            "cpu_s": 58.006617,
+            "cpu_delta_s": 54.417515,
+            "cpu_pct": 3.281
+          }
+        },
+        {
+          "elapsed_s": 1679.144786,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 34.21,
+            "cpu_delta_s": 33.4,
+            "cpu_pct": 1.983
+          },
+          "postgres": {
+            "memory_mib": 168.934,
+            "cpu_s": 19.772887,
+            "cpu_delta_s": 17.083531,
+            "cpu_pct": 1.024
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 6.027351,
+            "cpu_delta_s": 5.937605,
+            "cpu_pct": 0.332
+          },
+          "total": {
+            "memory_mib": 434.571,
+            "cpu_s": 60.010238,
+            "cpu_delta_s": 56.421136,
+            "cpu_pct": 3.339
+          }
+        },
+        {
+          "elapsed_s": 1739.146102,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 35.36,
+            "cpu_delta_s": 34.55,
+            "cpu_pct": 1.917
+          },
+          "postgres": {
+            "memory_mib": 169.184,
+            "cpu_s": 20.355216,
+            "cpu_delta_s": 17.66586,
+            "cpu_pct": 0.971
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 6.231468,
+            "cpu_delta_s": 6.141722,
+            "cpu_pct": 0.34
+          },
+          "total": {
+            "memory_mib": 434.821,
+            "cpu_s": 61.946684,
+            "cpu_delta_s": 58.357582,
+            "cpu_pct": 3.227
+          }
+        },
+        {
+          "elapsed_s": 1799.149509,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 36.6,
+            "cpu_delta_s": 35.79,
+            "cpu_pct": 2.067
+          },
+          "postgres": {
+            "memory_mib": 163.039,
+            "cpu_s": 21.042455,
+            "cpu_delta_s": 18.353099,
+            "cpu_pct": 1.145
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 6.472553,
+            "cpu_delta_s": 6.382807,
+            "cpu_pct": 0.402
+          },
+          "total": {
+            "memory_mib": 428.676,
+            "cpu_s": 64.115008,
+            "cpu_delta_s": 60.525906,
+            "cpu_pct": 3.614
+          }
+        },
+        {
+          "elapsed_s": 1800.184318,
+          "gateway": {
+            "memory_mib": 255.61,
+            "cpu_s": 36.61,
+            "cpu_delta_s": 35.8,
+            "cpu_pct": 0.966
+          },
+          "postgres": {
+            "memory_mib": 163.855,
+            "cpu_s": 21.085382,
+            "cpu_delta_s": 18.396026,
+            "cpu_pct": 4.148
+          },
+          "redis": {
+            "memory_mib": 10.027,
+            "cpu_s": 6.474273,
+            "cpu_delta_s": 6.384527,
+            "cpu_pct": 0.166
+          },
+          "total": {
+            "memory_mib": 429.493,
+            "cpu_s": 64.169655,
+            "cpu_delta_s": 60.580553,
+            "cpu_pct": 5.281
+          }
+        }
+      ],
+      "affinity": {
+        "runner": [
+          0,
+          1,
+          2
+        ],
+        "gateway": [
+          0,
+          1,
+          2
+        ],
+        "postgres": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 7.518,
+        "4": 7.16,
+        "32": 12.644,
+        "128": 16.305
+      },
+      "mock": {
+        "1": 0.165,
+        "4": 0.185,
+        "32": 0.353,
+        "128": 0.768
+      },
+      "after_mock": {
+        "1": 1.042,
+        "4": 1.055,
+        "32": 1.065,
+        "128": 1.93
+      }
+    },
+    "control": {
+      "samples": 3594,
+      "errors": 0,
+      "max_interval_ms": 506.71,
+      "max_echo_ms": 6.61,
+      "gateway": {
+        "samples": 899,
+        "errors": 0,
+        "max_ms": 1.42
+      },
+      "redis": {
+        "samples": 899,
+        "errors": 0,
+        "max_ms": 19.49
+      },
+      "postgres": {
+        "samples": 899,
+        "errors": 0,
+        "max_ms": 2.18
+      }
+    }
+  },
+  "rollback": null
+}

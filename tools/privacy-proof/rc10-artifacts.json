@@ -1,0 +1,34 @@
+{
+  "schema": "sub2redact-distribution-v1",
+  "commit": "5078bf89f307a023c0d79377a8f26f2e3cbf7209",
+  "rollback_commit": "71c54a8c5875fddd3435438a669d61de05ea923c",
+  "bundles_and_source": [
+    {
+      "file": "Sub2Redact-RC10-windows-amd64.zip",
+      "sha256": "5154710a3bc4ba48e136e5afcdea519d3a9a0020afc1b3a17f7ee5676d00265f",
+      "bytes": 121000151
+    },
+    {
+      "file": "Sub2Redact-RC10-linux-amd64.tar.gz",
+      "sha256": "fb0d2b90c7523e0633f34b601460ede3b88b6b289f91cbcd3fdc1b2f49f041e7",
+      "bytes": 214538386
+    },
+    {
+      "file": "sub2redact-source-5078bf8.zip",
+      "sha256": "07d425b549ed628f913dbcf6781d76ccc03c4302e90673e124732992b2fa3c74",
+      "bytes": 18677465
+    },
+    {
+      "file": "sub2redact-source-71c54a8.zip",
+      "sha256": "ad331ef107718110ede447355b846668ed381febb98e506eaa33b3a8ec09a5f1",
+      "bytes": 18644783
+    }
+  ],
+  "unpacked_files_verified": {
+    "windows": 67,
+    "linux": 68
+  },
+  "externally_signed": false,
+  "published_binaries": false,
+  "production_deployed": false
+}
