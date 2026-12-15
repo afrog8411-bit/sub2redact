@@ -38,6 +38,14 @@ func RegisterGatewayRoutes(
 		if err != nil {
 			panic(fmt.Errorf("privacy engine unavailable: %w", err))
 		}
+		// Production bootstrap validates this permanent key before opening
+		// the database. Test routers without a configured key stay ephemeral.
+		if cfg.Totp.EncryptionKeyConfigured {
+			engine, err = engine.WithDeploymentKey(cfg.Totp.EncryptionKey)
+			if err != nil {
+				panic(fmt.Errorf("privacy scope initialization failed: %w", err))
+			}
+		}
 		privstats.SetEnhancedAvailable(cfg.Gateway.PrivacyModelDir != "")
 		protect = middleware.PrivacyWithPolicy(engine, privstats.ResolvePolicy)
 		r.Use(middleware.PrivacyResponse())

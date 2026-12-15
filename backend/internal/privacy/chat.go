@@ -164,7 +164,7 @@ func object(v gjson.Result) (map[string]gjson.Result, error) {
 	return m, nil
 }
 
-// Engine shares only a random process key and an optional offline detector.
+// Each instance owns its scope key and optional offline detector.
 // Stable tokens help prefix reuse. Only the current exchange can restore them.
 type Engine struct {
 	key    [32]byte
@@ -232,6 +232,9 @@ func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body
 		h := hmac.New(sha256.New, e.key[:])
 		fmt.Fprintf(h, "privacy-v2/%s/%d/%d/%s/%d", ProtocolFamily(protocol), userID, keyID, mode, version)
 		p.scope = h.Sum(nil)
+	}
+	if p.detect != nil {
+		p.ctx = withMemoScope(p.ctx, p.scope)
 	}
 	if err := p.native(protocol, body); err != nil {
 		x.Close()

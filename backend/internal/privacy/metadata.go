@@ -29,8 +29,8 @@ func (e *Engine) ClientHeaderAllowed(ctx context.Context, userID int64, value st
 	return err == nil && !x.Active()
 }
 
-// ClientScopeID provides a stable, opaque replacement for routing IDs on one
-// process. The same raw identifier cannot link accounts, API keys or header kinds.
+// ClientScopeID provides an opaque replacement scoped by deployment, account,
+// API key and header kind.
 func (e *Engine) ClientScopeID(userID, keyID int64, field, value string) string {
 	mac := hmac.New(sha256.New, e.key[:])
 	fmt.Fprintf(mac, "sub2redact/header/v1/%d/%d/%s/", userID, keyID, strings.ToLower(field))

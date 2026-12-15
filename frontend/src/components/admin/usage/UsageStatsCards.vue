@@ -52,7 +52,11 @@
                 {{ formatTokens(stats?.total_cache_read_tokens || 0) }}
               </span>
             </span>
+            <span v-if="showCacheReadShare" class="mt-2 block text-gray-300">{{ t('usage.cacheReadShareHint') }}</span>
           </HelpTooltip>
+          <span v-if="showCacheReadShare" class="basis-full tabular-nums">
+            {{ t('usage.cacheReadShare') }} {{ cacheReadShare }}
+          </span>
         </p>
       </div>
     </div>
@@ -87,6 +91,7 @@
 </template>
 
 <script setup lang="ts">
+import { cacheReadPercent } from '@/utils/cacheReadShare'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
@@ -96,6 +101,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const props = withDefaults(defineProps<{
   stats: (AdminUsageStatsResponse | UsageStatsResponse) | null
+  showCacheReadShare?: boolean
   showAccountCost?: boolean
   strikeStandardCost?: boolean
 }>(), {
@@ -104,6 +110,13 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useI18n()
+
+const cacheReadShare = computed(() => {
+  const stats = props.stats
+  if (!stats) return '—'
+  const percent = cacheReadPercent(stats.total_input_tokens, stats.total_cache_creation_tokens, stats.total_cache_read_tokens)
+  return percent === null ? '—' : `${percent.toFixed(1)}%`
+})
 
 const totalAccountCost = computed(() => {
   const stats = props.stats as (AdminUsageStatsResponse & { total_account_cost?: number }) | null

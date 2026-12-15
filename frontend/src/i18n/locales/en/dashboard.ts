@@ -383,6 +383,8 @@ export default {
     cacheTotal: 'Cache',
     cacheBreakdown: 'Cache Token Breakdown',
     cacheCreationTokensLabel: 'Cache Creation',
+    cacheReadShare: 'Cache read share',
+    cacheReadShareHint: 'Cache reads divided by all recorded input tokens (uncached input, cache writes and reads) in the selection. Reporting varies by provider. This does not measure request hit rate.',
     cacheReadTokensLabel: 'Cache Read',
     totalCost: 'Total Cost',
     standardCost: 'Standard',

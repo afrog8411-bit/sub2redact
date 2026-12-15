@@ -30,7 +30,7 @@ func NewGatewayEngine(dir, file string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	engine.detect = guardContextDetector(m.FindContext)
+	engine.detect = memoizedGuard(guardContextDetector(m.FindContext))
 	return engine, nil
 }
 

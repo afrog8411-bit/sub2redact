@@ -9,6 +9,7 @@ const messages: Record<string, string> = {
   'usage.totalTokens': 'Total Tokens',
   'usage.in': 'In',
   'usage.out': 'Out',
+  'usage.cacheReadShare': 'Cache read share',
   'usage.cacheTotal': 'Cache',
   'usage.cacheBreakdown': 'Cache Token Breakdown',
   'usage.cacheCreationTokensLabel': 'Cache Creation',
@@ -64,6 +65,20 @@ describe('UsageStatsCards', () => {
     expect(text).toContain('12')
     expect(text).toContain('Cache Read')
     expect(text).toContain('22')
+    expect(text).not.toContain('Cache read share')
+  })
+
+  it('uses filtered prompt totals and distinguishes missing data from zero reads', async () => {
+    const wrapper = mount(UsageStatsCards, {
+      props: { stats, showCacheReadShare: true },
+      global: { stubs: { Icon: true, Teleport: true } },
+    })
+    expect(wrapper.text()).toContain('Cache read share 16.4%')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('usage.cacheReadShareHint')
+    await wrapper.setProps({ stats: { ...stats, total_cache_read_tokens: 0 } })
+    expect(wrapper.text()).toContain('Cache read share 0.0%')
+    await wrapper.setProps({ stats: null })
+    expect(wrapper.text()).toContain('Cache read share —')
   })
 
   it('keeps the cache tooltip out of the layout while it is hidden', () => {

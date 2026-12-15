@@ -24,7 +24,7 @@ var nativeShapes = map[string]nativeFields{
 		"stream": "bool", "stream_options": "streamOptions", "store": "false", "temperature": "number", "top_p": "number", "n": "number",
 		"max_tokens": "number", "max_completion_tokens": "number", "frequency_penalty": "number", "presence_penalty": "number", "seed": "number",
 		"stop": "stop", "reasoning_effort": "=none minimal low medium high xhigh", "response_format": "chatFormat", "service_tier": "=auto default priority flex",
-		"user": "dropString", "prompt_cache_key": "dropString",
+		"user": "dropString", "prompt_cache_key": "cacheKey",
 	},
 	"chatMessage":    {"role": "=user assistant developer system", "name": "id", "content": "chatText"},
 	"chatAssistant":  {"role": "=assistant", "name": "id", "content": "chatText", "tool_calls": "[]chatCall"},
@@ -38,7 +38,7 @@ var nativeShapes = map[string]nativeFields{
 	"streamOptions":  {"include_usage": "bool", "include_obfuscation": "bool"},
 	"outputConfig":   {"effort": "=low medium high xhigh max"},
 	"responses": {"model": "id", "input": "input", "instructions": "text", "tools": "[]responseTool", "tool_choice": "choice", "stream": "bool", "store": "false", "parallel_tool_calls": "bool", "temperature": "number", "top_p": "number", "max_output_tokens": "number", "reasoning": "reasoning", "text": "settings", "service_tier": "=auto default priority flex", "truncation": "=auto disabled",
-		"include": "[]=reasoning.encrypted_content", "prompt_cache_key": "dropString", "client_metadata": "dropClient", "user": "dropString"},
+		"include": "[]=reasoning.encrypted_content", "prompt_cache_key": "cacheKey", "client_metadata": "dropClient", "user": "dropString"},
 	"messages":             {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "stream": "bool", "temperature": "number", "top_p": "number", "top_k": "number", "max_tokens": "number", "stop_sequences": "[]text", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"count_tokens":         {"model": "id", "messages": "[]message", "system": "system", "tools": "[]tool", "tool_choice": "toolChoice", "metadata": "dropClaude", "output_config": "outputConfig", "thinking": "thinking", "context_management": "contextManagement", "cache_control": "cache"},
 	"reasoning":            {"effort": "=none minimal low medium high xhigh", "summary": "=auto concise detailed"},
@@ -313,9 +313,17 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 			out[k] = nil
 			continue
 		}
-		// These optional identifiers are never needed for inference. Validate
-		// their shape, then omit them from the outbound request entirely.
+		// Never forward client identifiers verbatim. Only an opaque scoped
+		// prompt cache hint is useful for upstream routing.
 		switch field {
+		case "cacheKey":
+			if child.Type != gjson.String {
+				return nil, ErrUnsupported
+			}
+			if len(n.scope) > 0 && strings.TrimSpace(child.Str) != "" {
+				out[k] = protocolLiteral(scopedPromptKey(n.scope, child.Str))
+			}
+			continue
 		case "dropString":
 			if child.Type != gjson.String {
 				return nil, ErrUnsupported
@@ -364,6 +372,9 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 	if !v.IsArray() {
 		return nil, ErrUnsupported
 	}
+	if item == "block" || item == "part" {
+		return n.claudeBlocks(item, v, depth)
+	}
 	out := make([]any, 0)
 	var err error
 	var last map[string]any
@@ -382,18 +393,13 @@ func (n *nativeRequest) array(item string, v gjson.Result, depth int) (any, erro
 		if err != nil {
 			return false
 		}
-		if item == "block" || item == "openBlock" || item == "part" {
+		if item == "openBlock" {
 			block := value.(map[string]any)
 			if s, ok := block["text"].(string); ok {
 				if last != nil {
 					if last["type"] != block["type"] {
 						err = ErrUnsupported
 						return false
-					}
-					// Adjacent text is scanned jointly. Only the last cache boundary survives.
-					delete(last, "cache_control")
-					if cache := block["cache_control"]; cache != nil {
-						last["cache_control"] = cache
 					}
 					text.WriteString(s)
 					return true
@@ -423,6 +429,8 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	case string:
 		return r.mask(x, false)
 	case chatBlocks:
+		return x.mask(r)
+	case claudeBlocks:
 		return x.mask(r)
 	case schemaProperties:
 		return x.mask(r)

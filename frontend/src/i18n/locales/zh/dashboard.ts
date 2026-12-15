@@ -388,6 +388,8 @@ export default {
     cacheTotal: '缓存',
     cacheBreakdown: '缓存 Token 明细',
     cacheCreationTokensLabel: '缓存创建',
+    cacheReadShare: '缓存读取占比',
+    cacheReadShareHint: '按筛选范围内记录的 Token 计算，缓存读取 ÷（普通输入 + 缓存写入 + 缓存读取）。各平台上报方式不同，该比例不代表供应商的请求命中率。',
     cacheReadTokensLabel: '缓存读取',
     totalCost: '总消费',
     standardCost: '标准',

@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { cacheReadPercent } from '@/utils/cacheReadShare'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -65,7 +66,7 @@ const chartColors = computed(() => ({
   output: '#10b981',
   cacheCreation: '#f59e0b',
   cacheRead: '#06b6d4',
-  cacheHitRate: '#8b5cf6'
+  cacheReadShare: '#8b5cf6'
 }))
 
 const chartData = computed(() => {
@@ -107,13 +108,10 @@ const chartData = computed(() => {
         tension: 0.3
       },
       {
-        label: 'Cache Hit Rate',
-        data: props.trendData.map((d) => {
-          const totalPromptTokens = d.input_tokens + d.cache_read_tokens + d.cache_creation_tokens
-          return totalPromptTokens > 0 ? (d.cache_read_tokens / totalPromptTokens) * 100 : 0
-        }),
-        borderColor: chartColors.value.cacheHitRate,
-        backgroundColor: `${chartColors.value.cacheHitRate}20`,
+        label: t('usage.cacheReadShare'),
+        data: props.trendData.map(d => cacheReadPercent(d.input_tokens, d.cache_creation_tokens, d.cache_read_tokens)),
+        borderColor: chartColors.value.cacheReadShare,
+        backgroundColor: `${chartColors.value.cacheReadShare}20`,
         borderDash: [5, 5],
         fill: false,
         tension: 0.3,
@@ -194,7 +192,7 @@ const lineOptions = computed(() => ({
         drawOnChartArea: false
       },
       ticks: {
-        color: chartColors.value.cacheHitRate,
+        color: chartColors.value.cacheReadShare,
         font: {
           size: 10
         },

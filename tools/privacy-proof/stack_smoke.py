@@ -279,21 +279,34 @@ def verify_prefix(port, key, other, echo, sql):
     check(counts() == [4, 0, 5], 'prefix initial billing')
     history = 'Contact ' + EMAIL + '\n' + 'return page(items, limit)\n' * 5000
     calls = []
+    routing = []
     for account, suffix in [(key, 'one'), (key, 'two'), (other, 'two'), (sibling, 'two')]:
         last = suffix + ' ' + EMAIL
         body = dict(model=MODEL, messages=[dict(role='system', content=history),
                                            dict(role='user', content=last)])
+        if os.getenv('PRIVACY_CACHE_SCOPE') == '1':
+            body['prompt_cache_key'] = EMAIL
         before = len(echo.calls)
         reply = request(port, '/v1/chat/completions', account, payload=body)
         check(len(echo.calls) == before + 1 and reply['choices'][0]['message']['content'] == last,
               'prefix reply or count')
         _, wire, headers = echo.calls[-1]
-        messages = json.loads(wire)['messages']
+        frame = json.loads(wire)
+        messages = frame['messages']
+        if 'prompt_cache_key' in body:
+            hint = frame.get('prompt_cache_key')
+            check(isinstance(hint,str) and re.fullmatch(r'sr_[a-f0-9]{32}',hint)
+                  and EMAIL not in json.dumps(frame), 'unsafe or missing scoped cache key')
+            routing.append(hint)
         check(EMAIL not in json.dumps(messages) + headers and account not in headers, 'prefix leak')
         tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', messages[0]['content'])
         check(len(tokens) == 1 and messages[0]['content'].replace(tokens[0], EMAIL) == history
               and messages[-1]['content'].replace(tokens[0], EMAIL) == last, 'prefix mismatch')
         calls.append((wire, tokens[0]))
+    if os.getenv('PRIVACY_CACHE_SCOPE') == '1':
+        check(len(routing)==4 and routing[0]==routing[1] and len(set(routing))==3,
+              'cache key not stable or not isolated')
+        print('scoped cache hints verified at synthetic upstream')
     prefix = len(os.path.commonprefix([calls[0][0], calls[1][0]]))
     check(prefix >= len(history.encode()) and calls[0][1] == calls[1][1] and len({token for _, token in calls}) == 3,
           'unstable prefix or shared marker')
