@@ -1,9 +1,11 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
 
 from verify_release import digest, verify
+from verify_linux import verify_linux, verify_resources
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -16,10 +18,21 @@ class ReleaseCheck(unittest.TestCase):
         current.write_bytes(b'unit fixture')
         previous.write_bytes(b'other fixture')
         folder = Path(__file__).parent
-        self.full = json.loads((folder/'rc9-outage.json').read_bytes())
-        self.long = json.loads((folder/'rc9-duration.json').read_bytes())
+        # Unit fixtures only. Reuse recorded shapes, then simulate a paired
+        # release in the temporary directory. No mock can issue a real receipt.
+        self.full = json.loads((folder/'rc10-recovery.json').read_bytes())
+        self.full['rollback'] = dict(previous_sha256=digest(previous), returns=2, usage_delta=6,
+            enhanced_version=1, scoped_words=True, metadata_checked=True, stale_write_status=409,
+            policy_db_failure_status=503, policy_db_failure_forwarded=0)
+        self.full['backup']['usage'] = 48
+        self.long = deepcopy(self.full)
+        self.long.update(rollback=None, proxy=None, tested_utc='2026-12-16T00:01:00Z',
+                         soak=json.loads((folder/'rc9-duration.json').read_bytes())['soak'])
+        self.long['build'].update(receipt_match=True, tested_utc=self.full['tested_utc'])
+        self.long['backup']['usage'] = 31+self.long['soak']['usage']
+        for name in ('codex_goal','codex_sse','claude_read','claude_edit','claude_sse'):
+            self.long[name] = False
         self.full['executable_sha256'] = self.long['executable_sha256'] = digest(current)
-        self.full['rollback']['previous_sha256'] = digest(previous)
 
     def check(self):
         for path, data in zip(self.args[2:], (self.full, self.long)):
@@ -28,6 +41,79 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_consistent(self):
         self.assertEqual(self.check(), digest(self.args[0]))
+
+    def test_unexpected_release_fields(self):
+        for obj in (self.full, self.long, self.full['build'], self.long['soak']['control'],
+                    self.full['prefix'], self.full['proxy'], self.long['soak']['memory'][0]):
+            obj['raw_request'] = 'should never appear in a receipt'
+            with self.assertRaises(ValueError):
+                self.check()
+            del obj['raw_request']
+
+    def test_mandatory_protocol_and_log_checks(self):
+        for record in (self.full,self.long):
+            for field, value in [('stable_key_guard',False), ('metadata_checked',False), ('compressed_retry',1),
+                                 ('application_log_parts',0), ('application_log_parts',True)]:
+                with self.subTest(field=field):
+                    original = record[field]
+                    record[field] = value
+                    with self.assertRaises(ValueError):
+                        self.check()
+                    record[field] = original
+            for key,change in [('retry',dict(usage_rows=True)), ('rate_limit_retry',dict(attempts=1)),
+                    ('programming',dict(restored=False)),('output_check',dict(error_sanitized=False)),
+                    ('responses_ws',dict(aliases=2)), ('count_tokens',dict(usage_delta=False)),
+                    ('backup',dict(usage=0)),('build',dict(binary_checked=False))]:
+                with self.subTest(key=key):
+                    old = record[key]
+                    record[key] = dict(old,**change)
+                    with self.assertRaises(ValueError):
+                        self.check()
+                    record[key] = old
+
+    def test_no_false_matching_report(self):
+        for record, name, value in [(self.full,'receipt_match',True),(self.long,'receipt_match',False),
+                            (self.long,'commit','0'*40),(self.long,'tested_utc','2026-01-01T00:00:00Z')]:
+            saved = record['build'][name]
+            record['build'][name] = value
+            with self.assertRaises(ValueError):
+                self.check()
+            record['build'][name] = saved
+
+    def test_linux_release_and_aggregate(self):
+        self.full.update(container_image='sha256:'+'c'*64,release_image=True,rollback=None,proxy=None)
+        self.full['backup']['usage'] = 31
+        for flag in ('codex_goal','codex_sse','claude_read','claude_edit','claude_sse'):
+            self.full[flag] = False
+        soak=self.long['soak']
+        rows=[]
+        for i, memory in enumerate(soak['memory']):
+            elapsed = round(i*soak['seconds']/(len(soak['memory'])-1),6)
+            row = dict(elapsed_s=elapsed)
+            for service,mb in [('gateway',memory['current_mib']),('postgres',50),('redis',10),
+                               ('total',memory['current_mib']+60)]:
+                factor = 3 if service=='total' else 1
+                row[service]=dict(memory_mib=mb,cpu_s=factor*i,cpu_delta_s=factor*i,
+                  cpu_pct=factor*100/(elapsed-rows[-1]['elapsed_s']) if i else None)
+            rows.append(row)
+        r = soak['resources'] = dict(mem_total_mib=3000, samples=rows,
+            affinity={k:[0,1,2] for k in ('runner','gateway','postgres')})
+        def run():
+            for p,d in zip(self.args[2:],(self.full,self.long)):
+                p.write_text(json.dumps(d), encoding='utf8')
+            return verify_linux(self.args[0],*self.args[2:])
+        self.assertEqual(run(),digest(self.args[0]))
+        self.full['release_image']=False
+        with self.assertRaises(ValueError):
+            run()
+        for source,k,value in [(r,'mem_total_mib',8192),(r['affinity'],'postgres',[0,1,2,3]),
+                (rows[-1]['total'],'memory_mib',1),(rows[-1]['gateway'],'cpu_pct',0),
+                (r,'samples',rows[:-1])]:
+            old=source[k]
+            source[k]=value
+            with self.assertRaises(ValueError):
+                verify_resources(soak)
+            source[k]=old
 
     def test_proxy_and_restore_required(self):
         for key, fields in [('proxy', dict(access_rows=0, error_log_checked=False, outage_logged=False,

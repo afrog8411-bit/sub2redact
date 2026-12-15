@@ -1,6 +1,8 @@
 """Exercise protected prompt audit stores with a throwaway Postgres + Redis."""
 import argparse
 import contextlib
+import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +14,12 @@ import time
 from stack_smoke import BACKEND, DOCKER, HOST, ROOT, check, docker
 
 
-def run(binary):
+def sha256(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream,'sha256').hexdigest()
+
+
+def run(binary, risks):
     password = secrets.token_hex(24)
     cmd = ['python3', '-I', '-B', 'tools/privacy-proof/stack_real_redis.py',
            os.environ['PRIVACY_REDIS_SERVER'], 'everysec']
@@ -46,16 +53,25 @@ def run(binary):
         count = result.stdout.count(b'--- PASS: TestPrivacy')
         check(result.returncode == 0 and count == 3 and b'SKIP' not in result.stdout,
               f'isolated audit checks failed, completed {count} of 3')
-        needle = b'synthetic-review-only@outlook.com'
-        redis.stdin.write(needle+b'\n')
-        redis.stdin.flush()
-        check(redis.stdout.readline().strip() == b'true', 'audit snapshot check failed')
+        risk = sp.run([risks,'-test.run=^TestPrivacyModerationFingerprintSnapshot$','-test.count=1','-test.v'],
+                      cwd=BACKEND/'internal/repository',env=env,timeout=90,capture_output=True)
+        check(risk.returncode==0 and b'--- PASS: TestPrivacyModerationFingerprintSnapshot ' in risk.stdout
+              and b'SKIP' not in risk.stdout,'flagged input fingerprint check failed')
+        prompt = b'synthetic privacy risk sample'
+        needles = [b'synthetic-review-only@outlook.com',prompt,hashlib.sha256(b'text:'+prompt).hexdigest().encode()]
+        for needle in needles:
+            redis.stdin.write(needle+b'\n')
+            redis.stdin.flush()
+            check(redis.stdout.readline().strip() == b'true', 'audit snapshot check failed')
         dump = sp.run([DOCKER,'exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
                       capture_output=True,check=True,timeout=60).stdout
         check(b'COPY public.prompt_audit_events' in dump and b'COPY public.prompt_audit_jobs' in dump
-              and needle not in dump, 'audit dump check failed')
-        return dict(schema='sub2redact-prompt-store-v1', environment='isolated_synthetic',
-                    checks=count, sync_event=True, async_event=True, ephemeral_queue_encrypted=True,
+              and all(needle not in dump for needle in needles), 'audit dump check failed')
+        return dict(schema='sub2redact-prompt-store-v2', environment='isolated_synthetic',
+                    tested_utc=dt.datetime.now(dt.timezone.utc).isoformat(),
+                    audit_test_sha256=sha256(binary),risk_test_sha256=sha256(risks),
+                    checks=count+1, sync_event=True, async_event=True, ephemeral_queue_encrypted=True,
+                    keyed_risk_fingerprint=True, plain_digest_absent=True,
                     cross_job_rejected=True, ttl_checked=True, storage=['pg_dump','redis_rdb','redis_aof'],
                     markers_absent=True)
 
@@ -63,5 +79,6 @@ def run(binary):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('test_binary',type=Path)
+    parser.add_argument('risk_test_binary',type=Path)
     args = parser.parse_args()
-    print(json.dumps(run(args.test_binary.resolve(strict=True)),indent=2))
+    print(json.dumps(run(args.test_binary.resolve(strict=True),args.risk_test_binary.resolve(strict=True)),indent=2))

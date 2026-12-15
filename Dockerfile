@@ -110,18 +110,26 @@ FROM ${POSTGRES_IMAGE} AS pg-client
 # -----------------------------------------------------------------------------
 # Stage 4: Final Runtime Image
 # -----------------------------------------------------------------------------
+# Optional BuildKit named context. Leave it empty for normal online builds.
+# A local Alpine mirror must include the signed main/$arch/APKINDEX.tar.gz
+# and the referenced packages. The distribution's trust keys stay unchanged.
+FROM scratch AS runtime-apk
+
 FROM ${ALPINE_IMAGE}
 
 # Labels
 LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
-ARG COMMIT=docker
-LABEL org.opencontainers.image.revision="${COMMIT}"
 LABEL org.opencontainers.image.title="Sub2Redact"
 LABEL description="Sub2Redact privacy gateway based on Sub2API"
 LABEL org.opencontainers.image.source="https://github.com/afrog8411-bit/sub2redact"
 
 # Install runtime dependencies
-RUN apk add --no-cache \
+RUN --mount=type=bind,from=runtime-apk,target=/run/runtime-apk,ro \
+    set -eu; set --; \
+    if [ -d /run/runtime-apk/main ]; then \
+        set -- --no-network --repositories-file /dev/null --repository /run/runtime-apk/main; \
+    fi; \
+    apk add --no-cache "$@" \
     ca-certificates \
     tzdata \
     su-exec \
@@ -165,5 +173,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD wget -q -T 5 -O /dev/null http://localhost:${SERVER_PORT:-8080}/health || exit 1
 
 # Run the application (entrypoint fixes /app/data ownership then execs as sub2api)
+ARG COMMIT=docker
+LABEL org.opencontainers.image.revision="${COMMIT}"
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["/app/sub2api"]

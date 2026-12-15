@@ -103,7 +103,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends redis-server redis-tools
           (cd backend && go test -tags unit -c -o "$RUNNER_TEMP/privacy-audit.test" ./internal/securityaudit)
-          PRIVACY_REDIS_SERVER="$(command -v redis-server)" python3 -B tools/privacy-proof/audit_store_check.py "$RUNNER_TEMP/privacy-audit.test"
+          (cd backend && go test -tags unit -c -o "$RUNNER_TEMP/privacy-risk.test" ./internal/repository)
+          PRIVACY_REDIS_SERVER="$(command -v redis-server)" python3 -B tools/privacy-proof/audit_store_check.py "$RUNNER_TEMP/privacy-audit.test" "$RUNNER_TEMP/privacy-risk.test"
       - name: Verify isolated deployment with all model, dictionary and receipt combinations
         run: python3 -B tools/privacy-proof/verify_compose.py
   isolated-proof:

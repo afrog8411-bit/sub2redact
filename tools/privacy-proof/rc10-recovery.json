@@ -1,0 +1,115 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "build": {
+    "commit": "71c54a8c5875fddd3435438a669d61de05ea923c",
+    "binary_checked": true,
+    "receipt_match": false,
+    "tested_utc": ""
+  },
+  "stable_key_guard": true,
+  "programming": {
+    "interleaved_tools": 2,
+    "turns": 2,
+    "usage_rows": 2,
+    "mismatched_denied": 8,
+    "restored": true
+  },
+  "output_check": {
+    "structured": true,
+    "blocked_enum": true,
+    "error_sanitized": true,
+    "usage_delta": 2
+  },
+  "responses_ws": {
+    "aliases": 3,
+    "successful_turns": 6,
+    "denied": 6,
+    "local_counts": 3,
+    "denied_counts": 6,
+    "usage_delta": 6
+  },
+  "application_log_parts": 1,
+  "metadata_checked": true,
+  "count_tokens": {
+    "forwarded": 2,
+    "denied": 4,
+    "usage_delta": 0
+  },
+  "compressed_retry": true,
+  "container_image": null,
+  "release_image": false,
+  "backup": {
+    "migrations": 310,
+    "usage": 42,
+    "policies": 1,
+    "stats_rows": 4,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": {
+    "version": "1.28.2",
+    "statuses": [
+      200,
+      403,
+      422,
+      404,
+      400,
+      400,
+      502
+    ],
+    "forwarded": 1,
+    "access_rows": 7,
+    "error_log_checked": true,
+    "outage_logged": true,
+    "markers_absent": true
+  },
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T05:39:26.193567+00:00",
+  "executable_sha256": "7c585df5d646e15a8a86c76885e259920a84a14fa93cd6a9912fb8fbfa86e976",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "rate_limit_retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": true,
+  "claude_sse": true,
+  "claude_edit": true,
+  "codex_goal": true,
+  "claude_read": true,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": null
+}

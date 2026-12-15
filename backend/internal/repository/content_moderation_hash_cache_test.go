@@ -4,6 +4,8 @@ package repository
 
 import (
 	"context"
+	"net"
+	"os"
 	"strings"
 	"testing"
 
@@ -30,6 +32,42 @@ func moderationHashTestRedis(t *testing.T) (*miniredis.Miniredis, *redis.Client)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 	return server, client
+}
+
+func TestPrivacyModerationFingerprintSnapshot(t *testing.T) {
+	if os.Getenv("PRIVACY_AUDIT_SNAPSHOT") != "1" {
+		t.Skip("only run via the disposable audit-store fixture")
+	}
+	addr := os.Getenv("PROMPT_AUDIT_TEST_REDIS_ADDR")
+	host, _, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1", host)
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	defer client.Close()
+	ctx := context.Background()
+	// audit_store_check owns this short-lived Redis. Never clear another set.
+	exists, err := client.Exists(ctx, contentModerationFlaggedHashSetKey).Result()
+	require.NoError(t, err)
+	require.Zero(t, exists)
+	cfg := moderationHashTestConfig(strings.Repeat("01", 32))
+	cache, err := ProvideContentModerationHashCache(client, cfg)
+	require.NoError(t, err)
+	digest := (service.ContentModerationInput{Text: "synthetic privacy risk sample"}).Hash()
+	require.NoError(t, cache.RecordFlaggedInputHash(ctx, digest))
+	restarted, err := ProvideContentModerationHashCache(client, cfg)
+	require.NoError(t, err)
+	found, err := restarted.HasFlaggedInputHash(ctx, digest)
+	require.NoError(t, err)
+	require.True(t, found)
+	ok, err := restarted.DeleteFlaggedInputHash(ctx, digest)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, restarted.RecordFlaggedInputHash(ctx, digest))
+	stored, err := client.SMembers(ctx, contentModerationFlaggedHashSetKey).Result()
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.True(t, strings.HasPrefix(stored[0], contentModerationHashPrefix))
+	require.False(t, strings.Contains(stored[0], digest))
 }
 
 func TestContentModerationHashCacheKeyedMembership(t *testing.T) {
