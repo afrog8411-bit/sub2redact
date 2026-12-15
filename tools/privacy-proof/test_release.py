@@ -16,7 +16,7 @@ class ReleaseCheck(unittest.TestCase):
         current.write_bytes(b'unit fixture')
         previous.write_bytes(b'other fixture')
         folder = Path(__file__).parent
-        self.full = json.loads((folder/'rc9-verified.json').read_bytes())
+        self.full = json.loads((folder/'rc9-retention.json').read_bytes())
         self.long = json.loads((folder/'rc9-duration.json').read_bytes())
         self.full['executable_sha256'] = self.long['executable_sha256'] = digest(current)
         self.full['rollback']['previous_sha256'] = digest(previous)
@@ -28,6 +28,20 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_consistent(self):
         self.assertEqual(self.check(), digest(self.args[0]))
+
+    def test_proxy_and_restore_required(self):
+        for key, fields in [('proxy', dict(access_rows=0, error_log_checked=False,
+                                          markers_absent=False, forwarded=2, statuses=[])),
+                            ('backup', dict(usage=36, stats_rows=0, migrations=309, policies=0,
+                                            policy_digest_matched=False, usage_digest_matched=False))]:
+            original = self.full.pop(key)
+            with self.assertRaises(ValueError):
+                self.check()
+            for field, value in fields.items():
+                with self.subTest(key=key, field=field), self.assertRaises(ValueError):
+                    self.full[key] = {**original, field: value}
+                    self.check()
+            self.full[key] = original
 
     def test_missing_prefix(self):
         del self.full['prefix']

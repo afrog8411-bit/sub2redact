@@ -2,6 +2,12 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC9 反向代理与备份恢复
+
+[扩展功能验单](../tools/privacy-proof/rc9-retention.json) 与原 30 分钟验单对应同一受测程序。独立 Nginx 1.28.2 回环实例返回 200、403、422、404，仅 1 次到达模拟上游。4 行访问日志仅含方法、状态码和耗时。检查启动日志、错误日志和残留文件，未检出指定合成邮箱、授权 Key 或测试凭据。404 在代理本地返回，未覆盖上游断连、崩溃、轮转或生产代理配置。
+
+在临时 PostgreSQL 数据卷中以 pg_dump -Fc 备份，恢复到新库。310 项迁移、37 条用量、1 条策略和 4 行统计数量一致，用量明细与策略摘要一致。恢复后重新导出数据，未发现指定合成标记。数据库中仍有账户和认证信息，真实备份仍需加密和访问控制。
+
 ## RC9 浏览器补测
 
 构建前端后在仓库根目录运行 `python -B tools/privacy-proof/browser_check.py`，需 Python Playwright 和 Edge。360 与 1440 像素视口均通过隐私承诺、Magpie 官方入口、空记录、长 Key 名、增强模式切换和页面宽度检查。接口由测试脚本提供合成数据，真实后端策略接口另有整栈验单。尚未验证手机实机。
@@ -10,13 +16,13 @@
 
 受测程序源码 `5c12614`。管理面板保留上游查询，禁止原地安装、切换本地备份和下载指定版本回滚。最初的临时管理员被合规确认拦截，复测先验证 423，再在一次性数据库中准备合成管理员状态。三个管理写入接口都返回 403 和 PRIVACY_UPDATE_DISABLED，程序摘要未变。RC8 回退演练只覆盖策略与计费，RC8 缺少站内更新保护，禁止依赖它处理更新覆盖风险。
 
-[功能验单](../tools/privacy-proof/rc9-verified.json) 覆盖 Codex、Claude Code 四轮编辑、三把 Key 前缀与用量、策略故障和重试。[30 分钟验单](../tools/privacy-proof/rc9-duration.json) 在标准模式下每秒两次请求，3502 次转发、98 次阻断、3502 条用量。网关峰值 89.49 MiB。1、4、32、128 KiB 的端到端 P95 分别为 32.519、32.162、36.711、50.056 毫秒。应用输出、PostgreSQL 导出和 Redis 快照与追加日志未发现指定合成原文标记。测试环境仅使用模拟供应商。
+[功能验单](../tools/privacy-proof/rc9-retention.json) 覆盖 Codex、Claude Code 四轮编辑、三把 Key 前缀与用量、策略故障和重试。[30 分钟验单](../tools/privacy-proof/rc9-duration.json) 在标准模式下每秒两次请求，3502 次转发、98 次阻断、3502 条用量。网关峰值 89.49 MiB。1、4、32、128 KiB 的端到端 P95 分别为 32.519、32.162、36.711、50.056 毫秒。应用输出、PostgreSQL 导出和 Redis 快照与追加日志未发现指定合成原文标记。测试环境仅使用模拟供应商。
 
 解压后在包根目录运行以下命令。Go 用于读取程序内嵌版本信息。源码 ZIP 对应受测提交，包外层的脚本和验单包含后续验收修订。复跑管理接口的隔离测试时，仅对已审查的 RC9 程序设置 PRIVACY_TEST_UPDATE_SHA256，值为其小写 SHA-256。不要对旧程序执行写入探测。
 
 ```sh
-python -B tools/privacy-proof/verify_release.py sub2redact-rc9.exe sub2redact-rc8.exe tools/privacy-proof/rc9-verified.json tools/privacy-proof/rc9-duration.json
-python -B tools/privacy-proof/verify_source.py sub2redact-rc9.exe sub2redact-source.zip tools/privacy-proof/rc9-verified.json
+python -B tools/privacy-proof/verify_release.py sub2redact-rc9.exe sub2redact-rc8.exe tools/privacy-proof/rc9-retention.json tools/privacy-proof/rc9-duration.json
+python -B tools/privacy-proof/verify_source.py sub2redact-rc9.exe sub2redact-source.zip tools/privacy-proof/rc9-retention.json
 ```
 
 **上线限制** 仍需目标机 Docker 实际构建、3 核 4 GB 整机验证、Cursor 实机、生产代理及备份留存核查。标准模式默认开启，增强模式容量未达标。当前仍拒绝图片、附件和隐式远程续接。站长能接触原文，服务端规则存在漏检与误报。没有进行生产灰度或付费验证。

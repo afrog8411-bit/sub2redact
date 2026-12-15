@@ -386,6 +386,33 @@ def verify_rollback_policy(port, panel, kid, keys, echo, sql):
     return len(echo.calls)-before
 
 
+def restore_fixture(cid, sql):
+    # Keep the archive in the disposable cluster's tmpfs. Never read a host DSN.
+    archive = '/var/lib/postgresql/data/synthetic.dump'
+    target = 'privacy_restore'
+    query = """SELECT (SELECT count(*) FROM schema_migrations),
+        (SELECT count(*) FROM usage_logs),
+        (SELECT count(*) FROM privacy_key_policy),
+        (SELECT md5(string_agg(key_id||':'||mode||':'||version, ',' ORDER BY key_id)) FROM privacy_key_policy),
+        (SELECT md5(string_agg(md5(row_to_json(u)::text), ',' ORDER BY id)) FROM usage_logs u),
+        (SELECT count(*) FROM privacy_daily_stats);"""
+    before = sql(query)
+    docker('exec', cid, 'pg_dump', '-U', 'postgres', '-Fc', '-f', archive, 'postgres')
+    docker('exec', cid, 'createdb', '-U', 'postgres', target)
+    docker('exec', cid, 'pg_restore', '-U', 'postgres', '--exit-on-error', '-d', target, archive)
+    after = docker('exec', '-i', cid, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+                   '-U', 'postgres', '-d', target, sql=query)
+    check(before == after, 'restored counters or policies differ')
+    migrations, usage, policies, _, _, stats = after.split('|')
+    check(min(map(int, (migrations, usage, stats))) > 0, 'empty restored tables')
+    restored = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres',target],
+                      capture_output=True,check=True,timeout=60).stdout
+    check(b'COPY public.usage_logs' in restored and b'COPY public.privacy_daily_stats' in restored,
+          'missing restored data')
+    return restored, dict(migrations=int(migrations), usage=int(usage), policies=int(policies),
+                          stats_rows=int(stats), policy_digest_matched=True, usage_digest_matched=True)
+
+
 def run(stack, tmp, binary):
     real = os.getenv('PRIVACY_REDIS_SERVER')
     policy = os.getenv('PRIVACY_REDIS_FSYNC', 'always')
@@ -631,6 +658,11 @@ def run(stack, tmp, binary):
         time.sleep(.25)
     check(billed=='1','retry usage mismatch')
     print('503 retry: both attempts masked and one usage row')
+    proxy = None
+    if nginx := os.getenv('PRIVACY_NGINX_EXE'):
+        from stack_proxy import probe
+        proxy = probe(nginx, tmp, app_port, second, MODEL, EMAIL, echo, check)
+        print('proxy verified', proxy)
     rollback = None
     if previous := os.environ.get('PRIVACY_ROLLBACK_EXE'):
         check(model_dir, 'rollback rejected: enhanced policy requires ASTRLINK_TEST_DIR')
@@ -672,12 +704,15 @@ def run(stack, tmp, binary):
     dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
                   capture_output=True,check=True,timeout=60).stdout
     check(logs and b'usage_logs' in dump, 'missing retention evidence')
+    restored, backup = restore_fixture(cid, sql)
     for needle in [marker, 'file-contact@outlook.com', 'probe@outlook.com', 'Sample12'*5]:
         redis.stdin.write((needle+'\n').encode())
         redis.stdin.flush()
         check(redis.stdout.readline().strip()==b'true','cache check failed')
         check(needle.encode() not in logs,'application log check failed')
         check(needle.encode() not in dump,'database check failed')
+        check(needle.encode() not in restored,'restored backup check failed')
+    print('backup restored', backup)
     print('synthetic markers absent from stdout/stderr, PostgreSQL data dump and',
           'Redis RDB + AOF' if real else 'miniredis DB0')
 
@@ -685,7 +720,7 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', update_guard=bool(update_guard), environment='isolated_synthetic',
+    return dict(schema='sub2redact-stack-v1', backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
                 tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 executable_sha256=digest, migrations=len(applied),
                 storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],

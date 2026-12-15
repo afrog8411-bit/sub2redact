@@ -49,3 +49,7 @@ RC8 及更早版本不要使用站内更新和回滚，原版安装程序会覆�
 ## 附加试验
 
 整栈脚本会通过临时账号登录，验证两位用户的统计与 401 响应。可设置 `PRIVACY_ROLLBACK_EXE` 指向另一份本地受保护构建，以相同临时库验证回退和返回候选版本。`PRIVACY_SOAK_SECONDS=1800` 开启 30 分钟测试，默认每秒两条并发请求，`PRIVACY_SOAK_INTERVAL` 为每轮间隔秒数。测试中混合约 1、4、32、128 KiB 文本，检查回显与阻断，最后核对用量。测试脚本只连接自行创建的回环服务。生成的验单按运行区分，未启用某项时对应字段为 false 或 null。
+
+## RC9 扩展验收
+
+功能测试另设 `PRIVACY_NGINX_EXE` 指向已核验官方签名的 Windows Nginx 1.28.2，脚本核对 exe 的 SHA-256 并仅在临时目录运行。使用 `nginx-fixture.conf` 的回环配置，仅开放测试路径，不能直接用于线上。保留 Claude、Codex、增强模型、RC8 回退程序、更新保护检查和真实 Redis everysec。脚本会在一次性 PostgreSQL 实例中执行备份恢复并扫描恢复后的数据。完整发布校验使用 `rc9-retention.json` 和 `rc9-duration.json`，原功能验单不含这两项扩展测试。

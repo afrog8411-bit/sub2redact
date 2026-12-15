@@ -43,6 +43,18 @@ def verify(candidate, previous, functional, duration):
     require(full['rollback'] == dict(previous_sha256=prior, returns=2, usage_delta=6,
             enhanced_version=1, scoped_words=True, stale_write_status=409,
             policy_db_failure_status=503, policy_db_failure_forwarded=0), 'rollback')
+    backup = full.get('backup')
+    require(isinstance(backup, dict) and backup.get('migrations') == full['migrations']
+            and backup.get('usage') == 37 and backup.get('stats_rows') == 4
+            and type(backup.get('policies')) is int and backup['policies'] == 1
+            and backup.get('policy_digest_matched') is True
+            and backup.get('usage_digest_matched') is True, 'backup restore')
+    proxy = full.get('proxy')
+    require(isinstance(proxy, dict) and proxy.get('version') == '1.28.2'
+            and proxy.get('statuses') == [200, 403, 422, 404]
+            and type(proxy.get('forwarded')) is int and proxy['forwarded'] == 1
+            and proxy.get('access_rows') == 4 and proxy.get('error_log_checked') is True
+            and proxy.get('markers_absent') is True, 'proxy retention')
     prefix = full.get('prefix')
     require(isinstance(prefix, dict) and prefix.get('isolated') is True
             and prefix.get('distinct_keys') == 3 and prefix.get('usage_delta') == [2, 1, 1]
