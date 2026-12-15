@@ -235,26 +235,49 @@ func TestPrivacyModelBurst(t *testing.T) {
 	if post(32, 0) != 503 || calls.Load() != 0 {
 		t.Fatal("oversize request reached handler")
 	}
-	start := make(chan struct{})
-	results := make(chan int, 4)
-	for i := range 4 {
-		go func() { <-start; results <- post(4, i+1) }()
+	rounds := 1
+	if os.Getenv("PRIVACY_HTTP_CAPACITY") == "1" {
+		rounds = 26
 	}
-	close(start)
-	successes, denied := 0, 0
-	for range 4 {
-		switch <-results {
-		case 200:
-			successes++
-		case 503:
-			denied++
+	type outcome struct {
+		code    int
+		elapsed time.Duration
+	}
+	var accepted, rejected []time.Duration
+	for round := range rounds {
+		start := make(chan struct{})
+		results := make(chan outcome, 4)
+		for i := range 4 {
+			go func() {
+				<-start
+				begin := time.Now()
+				status := post(4, 4*round+i+1)
+				results <- outcome{status, time.Since(begin)}
+			}()
+		}
+		close(start)
+		for range 4 {
+			r := <-results
+			switch r.code {
+			case 200:
+				accepted = append(accepted, r.elapsed)
+			case 503:
+				rejected = append(rejected, r.elapsed)
+			}
+		}
+		if len(accepted)+len(rejected) != 4*(round+1) || int(calls.Load()) != len(accepted) {
+			t.Fatal("unexpected overload accounting")
 		}
 	}
-	t.Logf("successes=%d denied=%d forwarded=%d", successes, denied, calls.Load())
-	if successes == 0 || denied == 0 || successes+denied != 4 || int(calls.Load()) != successes {
-		t.Fatal("unexpected overload accounting")
+	if len(accepted) == 0 || len(rejected) == 0 {
+		t.Fatal("expected both successful and overloaded requests")
 	}
-	if post(1, 5) != 200 || int(calls.Load()) != successes+1 {
+	for status, values := range map[int][]time.Duration{200: accepted, 503: rejected} {
+		slices.Sort(values)
+		pct := func(q int) time.Duration { return values[(len(values)*q+99)/100-1] }
+		t.Logf("HTTP %d n=%d p50=%v p95=%v p99=%v", status, len(values), pct(50), pct(95), pct(99))
+	}
+	if post(1, rounds*4+1) != 200 || int(calls.Load()) != len(accepted)+1 {
 		t.Fatal("model did not recover")
 	}
 }

@@ -2,6 +2,10 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## 增强模式性能复测
+
+4 KiB 并发 4 的成功请求 P95 为 4.174 秒，104 次中 52 次因超载返回 503，未达试点目标。双核实验 P95 为 2.255 秒，未更改默认配置。详见 [性能报告](../tools/privacy-proof/performance.md)。
+
 ## RC8 版本核对
 
 Windows 运行包的 `-version` 显示上游 0.2.29 和 unknown。可用 Go 1.27.5 与 Python 3.11+ 执行 `python -B tools/privacy-proof/verify_source.py sub2redact-rc8.exe sub2redact-source.zip tools/privacy-proof/rc8-verified.json`。实测 Go VCS 元数据为 `2daf983e22f89951294adbe6a8b2426f1f4c56f8`，构建工作树标识为干净，匹配源码归档注释。核对范围包括程序摘要、源码 ZIP 的 CRC 和版本元数据，无法替代独立签名或可复现构建。

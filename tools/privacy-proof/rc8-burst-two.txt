@@ -1,0 +1,6 @@
+=== RUN   TestPrivacyModelBurst
+    privacy_capacity_test.go:278: HTTP 200 n=52 p50=2.1044868s p95=2.2546032s p99=2.3371857s
+    privacy_capacity_test.go:278: HTTP 503 n=52 p50=990.8µs p95=1.0028ms p99=1.283ms
+--- PASS: TestPrivacyModelBurst (55.62s)
+PASS
+ok  	github.com/Wei-Shaw/sub2api/internal/server/middleware	55.663s

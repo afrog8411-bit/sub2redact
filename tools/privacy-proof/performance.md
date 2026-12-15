@@ -1,5 +1,18 @@
 # 隐私中间件回环 HTTP 容量抽测
 
+## RC8 增强并发验收 · 2026-12-15
+
+**未达到 1.5 秒试点目标。** Windows amd64，GOMAXPROCS=3，GOMEMLIMIT=1536MiB。每轮同时提交 4 个 4 KiB 合成请求，26 轮，成功组与拒绝组分别统计完整响应。每轮均核对下游收包数，检查尾部邮箱、还原、超限零转发和随后恢复。测试在中间件回环服务器运行，不含数据库和上游推理时间。
+
+| 模型计算核心 | 成功 / 503 | 成功 P50 | 成功 P95 | 成功 P99 | 503 P95 |
+|---|---|---|---|---|---|
+| 1，RC8 默认 | 52 / 52 | 4.044 s | 4.174 s | 4.256 s | 1.476 ms |
+| 2，临时 Go overlay | 52 / 52 | 2.104 s | 2.255 s | 2.337 s | 1.003 ms |
+
+两组均拒绝一半请求。双核对照只将 guard.Cores 的除二取整改为向上取整，未合入。CPU 样本中 dot4avx2 占 39.73%。尚未验证双核对同机 Redis、PostgreSQL 与普通流量的影响。保持标准规则默认启用，增强仅适合受限短文本试用。
+
+在 backend 下设置上述资源变量、ASTRLINK_TEST_DIR 和 PRIVACY_HTTP_CAPACITY=1。运行 `go test ./internal/server/middleware -run '^TestPrivacyModelBurst$' -count=1 -timeout=10m -v`，保留完整输出，再运行 `python -B ../tools/privacy-proof/check_burst.py 输出文件`。保护断言和性能判定分别执行。
+
 ## RC6 回环 HTTP 测试 · 2026-12-15
 
 [完整 37 组数据](rc6-capacity.json)。Windows amd64，GOMAXPROCS=3、GOMEMLIMIT=1536MiB、GIN_MODE=release。每组先预热一次，再执行 104 次，合计 3848 次。每条合成消息在末尾带独立邮箱，受保护组验证下游正文看不到邮箱域名并含标记，客户端完整还原。直通仅在测试服务器对照组使用。首字节指 HTTP 响应首字节，包含响应头。Windows 时钟可能在回调和计时起点返回相同刻度。首轮误判零耗时为回调缺失，复测用负数标记缺失，逐条检查回调及首字节不晚于完整响应。zeroTicks 记录同刻度次数，零值无法证明微秒级性能。
