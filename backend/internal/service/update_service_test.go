@@ -185,3 +185,24 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
 	require.Contains(t, err.Error(), "no compatible release found")
 }
+
+func TestPrivacyUpdateProvider(t *testing.T) {
+	for _, kind := range []string{"source", "release"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			svc := ProvideUpdateService(&updateServiceCacheStub{}, &updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.30", Name: "v0.2.30"}}, BuildInfo{Version: "0.2.29", BuildType: kind})
+			for _, force := range []bool{true, false} {
+				info, err := svc.CheckUpdate(ctx, force)
+				require.NoError(t, err)
+				require.Equal(t, "sub2redact", info.BuildType)
+				require.True(t, info.HasUpdate)
+			}
+			require.ErrorIs(t, svc.PerformUpdate(ctx), ErrPrivacyUpdate)
+			require.ErrorIs(t, svc.Rollback(), ErrPrivacyUpdate)
+			require.ErrorIs(t, svc.RollbackToVersion(ctx, "0.2.28"), ErrPrivacyUpdate)
+			versions, err := svc.ListRollbackVersions(ctx)
+			require.NoError(t, err)
+			require.Empty(t, versions)
+		})
+	}
+}

@@ -19,6 +19,8 @@ export default {
 
   // Version Badge
   version: {
+    upstreamVersion: 'Latest upstream version',
+    sub2redactHint: 'The upstream version is for reference only. Use a tested Sub2Redact release package to upgrade or roll back.',
     currentVersion: 'Current Version',
     latestVersion: 'Latest Version',
     upToDate: "You're running the latest version.",

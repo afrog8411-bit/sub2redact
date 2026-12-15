@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'backend/cmd/server/**'
+      - 'backend/internal/service/update_service*.go'
+      - 'backend/internal/service/wire.go'
+      - 'frontend/src/components/common/VersionBadge.vue'
+      - 'frontend/src/components/common/__tests__/VersionBadge.spec.ts'
+      - 'frontend/src/api/admin/system.ts'
       - 'backend/internal/config/**'
       - 'backend/internal/handler/**'
       - 'backend/internal/server/**'
@@ -46,7 +51,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run src/features/privacy-proof src/views/user/__tests__/PrivacyCenterView.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
+      - run: pnpm exec vitest run src/components/common/__tests__/VersionBadge.spec.ts src/features/privacy-proof src/views/user/__tests__/PrivacyCenterView.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
       - run: pnpm run typecheck
   embedded-privacy:
     runs-on: ubuntu-24.04
@@ -71,6 +76,9 @@ jobs:
       - name: Verify policy ownership and protection defaults
         working-directory: backend
         run: go test -tags unit -count=1 ./internal/config ./internal/handler -run Privacy
+      - name: Protect the installed privacy build during upstream checks
+        working-directory: backend
+        run: go test -tags unit -count=1 ./internal/service -run '^Test(PrivacyUpdateProvider|UpdateService)'
       - name: Verify policy migrations in a disposable database
         working-directory: backend
         run: |

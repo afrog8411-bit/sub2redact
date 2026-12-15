@@ -219,6 +219,34 @@ def verify_tool_replay(port, key, other, echo):
     print('two-turn tool history: current scope restored, unrelated key rejected before forwarding')
 
 
+def verify_update_guard(port, sql, binary):
+    # Disposable admin on the isolated test cluster only. Refuse to probe older builds.
+    password = secrets.token_hex(24)
+    sql(f"""INSERT INTO users(email,password_hash,role) VALUES
+        ('admin-test@example.invalid',crypt('{password}',gen_salt('bf',10)),'admin');""")
+    with binary.open('rb') as f:
+        initial = hashlib.file_digest(f, 'sha256').hexdigest()
+    with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=10)) as client:
+        headers = {'Content-Type':'application/json'}
+        client.request('POST', '/api/v1/auth/login', json.dumps(dict(email='admin-test@example.invalid', password=password)), headers)
+        response = client.getresponse()
+        check(response.status == 200, 'admin login failed')
+        headers['Authorization'] = 'Bearer ' + json.loads(response.read())['data']['access_token']
+        prefix = '/api/v1/admin/system/'
+        client.request('GET', prefix+'rollback-versions', headers=headers)
+        response = client.getresponse()
+        check(response.status == 200 and json.loads(response.read())['data']['versions'] == [], 'rollback list')
+        for endpoint, payload in [('update', {}), ('rollback', {}), ('rollback', {'version':'0.2.28'})]:
+            headers['Idempotency-Key'] = secrets.token_hex(16)
+            client.request('POST', prefix+endpoint, json.dumps(payload), headers)
+            response = client.getresponse()
+            data = response.read()
+            check(response.status == 403 and b'PRIVACY_UPDATE_DISABLED' in data, f'update protection {endpoint} status {response.status}')
+    with binary.open('rb') as f:
+        check(initial == hashlib.file_digest(f, 'sha256').hexdigest(), 'candidate changed')
+    print('admin update, backup and release rollback rejected, executable unchanged')
+
+
 def verify_panel(port, sql):
     # Only temporary users in the newly-created isolated PostgreSQL cluster.
     password = secrets.token_hex(20)
@@ -499,6 +527,11 @@ def run(stack, tmp, binary):
     check(sql('select count(*),sum(input_tokens),sum(output_tokens),count(distinct user_id) from usage_logs')=='9|153|45|2','usage mismatch')
     print('two users: 9 masked, 1 denied, 9 usage rows, 153 input, 45 output')
     tokens=verify_panel(app_port,sql)
+    update_guard = os.getenv('PRIVACY_TEST_UPDATE_SHA256')
+    if update_guard:
+        with binary.open('rb') as f:
+            check(update_guard == hashlib.file_digest(f, 'sha256').hexdigest(), 'unapproved update test binary')
+        verify_update_guard(app_port, sql, binary)
     if os.getenv('PRIVACY_CLAUDE')=='1':
         third='sk-'+secrets.token_hex(20)
         sql(f"""INSERT INTO groups(name,platform) VALUES ('claude','anthropic');
@@ -644,7 +677,7 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', environment='isolated_synthetic',
+    return dict(schema='sub2redact-stack-v1', update_guard=bool(update_guard), environment='isolated_synthetic',
                 tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 executable_sha256=digest, migrations=len(applied),
                 storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],

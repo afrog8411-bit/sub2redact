@@ -20,6 +20,8 @@ export default {
   // Version Badge
   version: {
     currentVersion: '当前版本',
+    upstreamVersion: '上游最新版本',
+    sub2redactHint: '上游版本仅供参考。升级或回滚请使用经过测试的 Sub2Redact 发行包。',
     latestVersion: '最新版本',
     upToDate: '已是最新版本',
     updateAvailable: '有新版本可用！',
