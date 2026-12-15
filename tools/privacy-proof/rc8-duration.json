@@ -1,0 +1,227 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T00:27:36.935346+00:00",
+  "executable_sha256": "5f49f3d1bbee08f73f97cac3f58bcd4f4d7b8c36d0881a2a5b579deaf84dd1d1",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": false,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 1800.0,
+    "forwarded": 3500,
+    "denied": 98,
+    "usage": 3500,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 74.33,
+        "peak_mib": 74.34
+      },
+      {
+        "current_mib": 86.95,
+        "peak_mib": 86.96
+      },
+      {
+        "current_mib": 88.7,
+        "peak_mib": 88.7
+      },
+      {
+        "current_mib": 88.79,
+        "peak_mib": 88.79
+      },
+      {
+        "current_mib": 88.94,
+        "peak_mib": 88.95
+      },
+      {
+        "current_mib": 89.12,
+        "peak_mib": 89.12
+      },
+      {
+        "current_mib": 89.14,
+        "peak_mib": 89.14
+      },
+      {
+        "current_mib": 89.16,
+        "peak_mib": 89.16
+      },
+      {
+        "current_mib": 89.16,
+        "peak_mib": 89.16
+      },
+      {
+        "current_mib": 89.16,
+        "peak_mib": 89.16
+      },
+      {
+        "current_mib": 89.23,
+        "peak_mib": 89.23
+      },
+      {
+        "current_mib": 89.25,
+        "peak_mib": 89.26
+      },
+      {
+        "current_mib": 89.25,
+        "peak_mib": 89.26
+      },
+      {
+        "current_mib": 89.27,
+        "peak_mib": 89.28
+      },
+      {
+        "current_mib": 89.66,
+        "peak_mib": 89.66
+      },
+      {
+        "current_mib": 89.86,
+        "peak_mib": 89.86
+      },
+      {
+        "current_mib": 89.88,
+        "peak_mib": 89.89
+      },
+      {
+        "current_mib": 89.93,
+        "peak_mib": 89.93
+      },
+      {
+        "current_mib": 89.94,
+        "peak_mib": 89.94
+      },
+      {
+        "current_mib": 89.95,
+        "peak_mib": 89.95
+      },
+      {
+        "current_mib": 89.95,
+        "peak_mib": 89.95
+      },
+      {
+        "current_mib": 89.96,
+        "peak_mib": 89.97
+      },
+      {
+        "current_mib": 90.27,
+        "peak_mib": 90.28
+      },
+      {
+        "current_mib": 90.32,
+        "peak_mib": 90.33
+      },
+      {
+        "current_mib": 90.33,
+        "peak_mib": 90.33
+      },
+      {
+        "current_mib": 90.33,
+        "peak_mib": 90.34
+      },
+      {
+        "current_mib": 91.03,
+        "peak_mib": 91.03
+      },
+      {
+        "current_mib": 91.03,
+        "peak_mib": 91.03
+      },
+      {
+        "current_mib": 91.04,
+        "peak_mib": 91.04
+      },
+      {
+        "current_mib": 91.04,
+        "peak_mib": 91.05
+      },
+      {
+        "current_mib": 91.24,
+        "peak_mib": 91.25
+      }
+    ],
+    "p95_ms": {
+      "1": 44.503,
+      "4": 44.143,
+      "32": 89.692,
+      "128": 104.25
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 42.811,
+        "4": 41.061,
+        "32": 85.422,
+        "128": 98.282
+      },
+      "mock": {
+        "1": 0.347,
+        "4": 0.38,
+        "32": 0.557,
+        "128": 1.293
+      },
+      "after_mock": {
+        "1": 1.432,
+        "4": 1.47,
+        "32": 2.262,
+        "128": 4.352
+      }
+    },
+    "control": {
+      "samples": 3527,
+      "errors": 0,
+      "max_interval_ms": 571.17,
+      "max_echo_ms": 68.56,
+      "gateway": {
+        "samples": 896,
+        "errors": 0,
+        "max_ms": 27.79
+      },
+      "redis": {
+        "samples": 894,
+        "errors": 0,
+        "max_ms": 263.47
+      },
+      "postgres": {
+        "samples": 894,
+        "errors": 0,
+        "max_ms": 264.28
+      }
+    }
+  },
+  "rollback": null
+}

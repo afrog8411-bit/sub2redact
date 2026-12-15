@@ -2,6 +2,14 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC8 交付记录 · 2026-12-15
+
+程序源码 `2daf983`，前端显示 RC7 历史验单，站点部署状态仍标明未知。RC8 的 [功能验单](../tools/privacy-proof/rc8-verified.json) 和 [时长验单](../tools/privacy-proof/rc8-duration.json) 通过离线校验。复验命令从仓库根目录运行 `python -B tools/privacy-proof/verify_release.py sub2redact-rc8.exe sub2redact-rc7.exe tools/privacy-proof/rc8-verified.json tools/privacy-proof/rc8-duration.json`。保留两份程序原件，模型另行配置。
+
+- 两个用户三把 Key 的标记隔离和长历史通过，出站共享前缀 135105 字节。Claude Code 读取、修改、回读临时文件，Codex 只读工具回传通过。RC8 → RC7 → RC8 保留增强策略和词表，故障零转发。未连接生产供应商。
+- 标准模式 1800 秒共 3598 次，转发 3500、阻断 98、用量 3500。网关工作集峰值 91.25 MiB。1、4、32、128 KiB 端到端 p95 分别为 44.503、44.143、89.692、104.250 ms。模拟上游、网关、Redis、PostgreSQL 探测均无报错。留存仅检查指定合成标记和四类存储。
+- 暂未证明 3 核 4 GB 整机容量、增强模式 4 KiB 并发 4 的延迟、Cursor 实机、真实供应商扣费或缓存、反向代理与备份留存。图片、附件和未支持协议仍拒绝。生产上线前须复核实际配置、灰度和停流条件。
+
 ## RC7 四轮编辑 · 2026-12-15
 
 [整栈补测](../tools/privacy-proof/rc7-edit.json) 通过临时文件读取、修改和回读，保留双轮和单轮回显检查。发布校验需同时提供本次功能验单和 30 分钟验单。具体权限与边界见 [客户端矩阵](../tools/privacy-proof/client-matrix.md)。

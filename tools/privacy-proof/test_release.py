@@ -16,8 +16,8 @@ class ReleaseCheck(unittest.TestCase):
         current.write_bytes(b'unit fixture')
         previous.write_bytes(b'other fixture')
         folder = Path(__file__).parent
-        self.full = json.loads((folder/'rc7-edit.json').read_bytes())
-        self.long = json.loads((folder/'rc7-duration.json').read_bytes())
+        self.full = json.loads((folder/'rc8-verified.json').read_bytes())
+        self.long = json.loads((folder/'rc8-duration.json').read_bytes())
         self.full['executable_sha256'] = self.long['executable_sha256'] = digest(current)
         self.full['rollback']['previous_sha256'] = digest(previous)
 
