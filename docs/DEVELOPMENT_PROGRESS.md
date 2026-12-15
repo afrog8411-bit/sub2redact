@@ -2,6 +2,10 @@
 
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
+## RC9 浏览器补测
+
+构建前端后在仓库根目录运行 `python -B tools/privacy-proof/browser_check.py`，需 Python Playwright 和 Edge。360 与 1440 像素视口均通过隐私承诺、Magpie 官方入口、空记录、长 Key 名、增强模式切换和页面宽度检查。接口由测试脚本提供合成数据，真实后端策略接口另有整栈验单。尚未验证手机实机。
+
 ## RC9 交付与验收 · 2026-12-15
 
 受测程序源码 `5c12614`。管理面板保留上游查询，禁止原地安装、切换本地备份和下载指定版本回滚。最初的临时管理员被合规确认拦截，复测先验证 423，再在一次性数据库中准备合成管理员状态。三个管理写入接口都返回 403 和 PRIVACY_UPDATE_DISABLED，程序摘要未变。RC8 回退演练只覆盖策略与计费，RC8 缺少站内更新保护，禁止依赖它处理更新覆盖风险。
