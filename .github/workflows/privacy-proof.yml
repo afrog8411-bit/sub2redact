@@ -76,10 +76,8 @@ jobs:
         run: |
           docker pull pgvector/pgvector:pg16
           go test -tags integration -count=1 ./internal/privstats -run '^TestPrivacyPolicyPostgres$'
-      - name: Check independent deployment overlay
-        env:
-          POSTGRES_PASSWORD: synthetic-validation
-        run: docker compose -p sub2redact -f deploy/docker-compose.yml -f deploy/docker-compose.sub2redact.yml config --quiet
+      - name: Verify isolated deployment with all model and dictionary combinations
+        run: python3 -B tools/privacy-proof/verify_compose.py
   isolated-proof:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
