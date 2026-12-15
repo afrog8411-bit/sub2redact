@@ -149,6 +149,45 @@ func TestGatewayAnthropicPrivacyUpstreamErrors(t *testing.T) {
 	}
 }
 
+func TestGatewayPrivacyFailoverDecision(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	rule := newNonFailoverPassthroughRule(503, gatewayPrivacyMarker, 418, gatewayPrivacyMarker)
+	rule.Platforms = []string{PlatformGemini}
+	rule.PassthroughBody = true
+	rule.SkipMonitoring = true
+	rules := &ErrorPassthroughService{}
+	rules.setLocalCache([]*model.ErrorPassthroughRule{rule})
+	BindErrorPassthroughService(c, rules)
+	raw := &UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(gatewayPrivacyMarker),
+		ResponseHeaders: http.Header{"X-Request-Id": []string{gatewayPrivacyMarker}}, ClientMessage: gatewayPrivacyMarker,
+		RetryableOnSameAccount: true, ForceCacheBilling: true}
+	require.Same(t, raw, protectedGatewayFailover(c, PlatformGemini, raw))
+	c.Set("sub2redact.protected", true)
+	safe := protectedGatewayFailover(c, PlatformGemini, raw)
+	require.Empty(t, safe.ResponseBody)
+	require.Empty(t, safe.ResponseHeaders)
+	require.NotContains(t, safe.ClientMessage, gatewayPrivacyMarker)
+	require.NotEmpty(t, raw.ResponseBody)
+	require.True(t, safe.RetryableOnSameAccount)
+	require.True(t, safe.ForceCacheBilling)
+	require.False(t, c.GetBool(OpsSkipPassthroughKey))
+	miss := protectedGatewayFailover(c, PlatformAnthropic, raw)
+	_, ok := miss.ApplyProtectedGatewayRule(c, rules, PlatformAnthropic)
+	require.False(t, ok)
+	status, matched := safe.ApplyProtectedGatewayRule(c, nil, PlatformGemini)
+	require.True(t, matched)
+	require.Equal(t, 418, status)
+	require.True(t, c.GetBool(OpsSkipPassthroughKey))
+	raw.StatusCode = http.StatusTooManyRequests
+	raw.ResponseHeaders.Set("Retry-After-Ms", "1500")
+	safe = protectedGatewayFailover(c, PlatformGemini, raw)
+	require.Equal(t, http.Header{"Retry-After": {"1.5"}}, safe.ResponseHeaders)
+	raw.ResponseHeaders.Set("Retry-After-Ms", gatewayPrivacyMarker)
+	safe = protectedGatewayFailover(c, PlatformGemini, raw)
+	require.Empty(t, safe.ResponseHeaders)
+}
+
 func TestGatewayAnthropicPrivacyPassthroughRule(t *testing.T) {
 	captureGatewayPrivacyLogs(t)
 	for _, exhausted := range []bool{false, true} {

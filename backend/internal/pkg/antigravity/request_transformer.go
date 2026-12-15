@@ -960,7 +960,7 @@ func buildTools(tools []ClaudeTool) []GeminiToolDeclaration {
 		// 检查是否为 custom 类型工具 (MCP)
 		if tool.Type == "custom" {
 			if tool.Custom == nil || tool.Custom.InputSchema == nil {
-				log.Printf("[Warning] Skipping invalid custom tool '%s': missing custom spec or input_schema", tool.Name)
+				log.Printf("[Warning] Skipping invalid custom tool: missing custom spec or input_schema")
 				continue
 			}
 			description = tool.Custom.Description

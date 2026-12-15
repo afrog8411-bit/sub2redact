@@ -177,18 +177,19 @@ func (s *AntigravityGatewayService) attemptCreditsOveragesRetry(
 	originalStatusCode int,
 	respBody []byte,
 ) *creditsOveragesRetryResult {
+	p.ctx = antigravityRequestContext(p.ctx, p.c)
 	creditsBody := injectEnabledCreditTypes(p.body)
 	if creditsBody == nil {
 		return &creditsOveragesRetryResult{handled: false}
 	}
 	modelKey := resolveCreditsOveragesModelKey(p.ctx, p.account, modelName, p.requestedModel)
 	logger.LegacyPrintf("service.antigravity_gateway", "%s status=429 credit_overages_retry model=%s account=%d (injecting enabledCreditTypes)",
-		p.prefix, modelKey, p.account.ID)
+		p.prefix, antigravityDiagnosticModel(p.ctx, modelKey), p.account.ID)
 
 	creditsReq, err := antigravity.NewAPIRequestWithURL(p.ctx, baseURL, p.action, p.accessToken, creditsBody)
 	if err != nil {
 		logger.LegacyPrintf("service.antigravity_gateway", "%s credit_overages_failed model=%s account=%d build_request_err=%v",
-			p.prefix, modelKey, p.account.ID, err)
+			p.prefix, antigravityDiagnosticModel(p.ctx, modelKey), p.account.ID, gatewayReportedError(PrivacyProtectedContext(p.ctx), err))
 		return &creditsOveragesRetryResult{handled: true}
 	}
 
@@ -196,7 +197,7 @@ func (s *AntigravityGatewayService) attemptCreditsOveragesRetry(
 	if err == nil && creditsResp != nil && creditsResp.StatusCode < 400 {
 		s.clearCreditsExhausted(p.ctx, p.account)
 		logger.LegacyPrintf("service.antigravity_gateway", "%s status=%d credit_overages_success model=%s account=%d",
-			p.prefix, creditsResp.StatusCode, modelKey, p.account.ID)
+			p.prefix, creditsResp.StatusCode, antigravityDiagnosticModel(p.ctx, modelKey), p.account.ID)
 		return &creditsOveragesRetryResult{handled: true, resp: creditsResp}
 	}
 
@@ -225,11 +226,11 @@ func (s *AntigravityGatewayService) handleCreditsRetryFailure(
 	if shouldMarkCreditsExhausted(creditsResp, creditsRespBody, reqErr) && account != nil {
 		s.setCreditsExhausted(ctx, account)
 		logger.LegacyPrintf("service.antigravity_gateway", "%s credit_overages_failed model=%s account=%d marked_exhausted=true status=%d body=%s",
-			prefix, modelKey, account.ID, creditsStatusCode, truncateForLog(creditsRespBody, 200))
+			prefix, antigravityDiagnosticModel(ctx, modelKey), account.ID, creditsStatusCode, antigravityDiagnosticBody(ctx, creditsRespBody, 200))
 		return
 	}
 	if account != nil {
 		logger.LegacyPrintf("service.antigravity_gateway", "%s credit_overages_failed model=%s account=%d marked_exhausted=false status=%d err=%v body=%s",
-			prefix, modelKey, account.ID, creditsStatusCode, reqErr, truncateForLog(creditsRespBody, 200))
+			prefix, antigravityDiagnosticModel(ctx, modelKey), account.ID, creditsStatusCode, gatewayReportedError(PrivacyProtectedContext(ctx), reqErr), antigravityDiagnosticBody(ctx, creditsRespBody, 200))
 	}
 }

@@ -276,6 +276,7 @@ func (s *AntigravityGatewayService) handleAntigravityModelRateLimitBeforePolicy(
 	if isModelCapacityExhausted || !shouldRateLimitModel || strings.TrimSpace(modelName) == "" {
 		return false
 	}
+	modelName = antigravityRateLimitModel(p.ctx, p.account, p.requestedModel, modelName)
 	rateLimitDuration := waitDuration
 	if rateLimitDuration <= 0 {
 		rateLimitDuration = antigravityDefaultRateLimitDuration
@@ -289,7 +290,7 @@ func (s *AntigravityGatewayService) handleAntigravityModelRateLimitBeforePolicy(
 	}
 	s.clearStickySession(p.ctx, p.groupID, p.sessionHash)
 	logger.LegacyPrintf("service.antigravity_gateway", "%s status=%d model_rate_limited_before_error_policy model=%s account=%d reset_in=%v",
-		p.prefix, statusCode, modelName, p.account.ID, rateLimitDuration)
+		p.prefix, statusCode, antigravityDiagnosticModel(p.ctx, modelName), p.account.ID, rateLimitDuration)
 	return true
 }
 

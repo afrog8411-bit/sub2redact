@@ -29,14 +29,18 @@ func (s *GeminiMessagesCompatService) handleVertexServiceAccountNotFound(ctx con
 		return nil
 	}
 
-	msg := "Service account token rejected (400): " + tokenErr.Description
+	protected := IsPrivacyProtected(c) || PrivacyProtectedContext(ctx)
+	msg := "Service account token rejected (400)"
+	if !protected {
+		msg += ": " + tokenErr.Description
+	}
 	stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), openAIAccountStateUpdateTimeout)
 	defer cancel()
 	if s.rateLimitService != nil {
 		s.rateLimitService.handleAuthError(stateCtx, account, msg)
 	} else if s.accountRepo != nil {
 		if setErr := s.accountRepo.SetError(stateCtx, account.ID, msg); setErr != nil {
-			slog.Warn("account_set_error_failed", "account_id", account.ID, "error", setErr)
+			slog.Warn("account_set_error_failed", "account_id", account.ID, "error", gatewayReportedError(protected, setErr))
 		}
 	}
 
@@ -48,7 +52,7 @@ func (s *GeminiMessagesCompatService) handleVertexServiceAccountNotFound(ctx con
 		Stage:       string(GatewayFailureStageAccountAuth),
 		Scope:       string(GatewayFailureScopeAccount),
 		Reason:      string(vertexServiceAccountNotFoundReason),
-		Message:     sanitizeUpstreamErrorMessage(err.Error()),
+		Message:     sanitizeUpstreamErrorMessage(gatewayReportedError(protected, err).Error()),
 	}
 	event.ProxyID, event.ProxyName = opsUpstreamProxyAttribution(account)
 	appendOpsUpstreamError(c, event)

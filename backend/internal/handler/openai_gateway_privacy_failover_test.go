@@ -11,6 +11,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProtectedMessagesExhaustedRuleUsesStatusOnly(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, match := range []bool{false, true} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			c.Set("sub2redact.protected", true)
+			rule := newBodyLimitPassthroughRule(422, "synthetic-source")
+			if match {
+				rule.Platforms = []string{service.PlatformGemini}
+			}
+			rule.SkipMonitoring = true
+			rule.PassthroughBody = true
+			h := &GatewayHandler{errorPassthroughService: newBodyLimitPassthroughHandler(t, rule).errorPassthroughService}
+			f := &service.UpstreamFailoverError{StatusCode: 413, ResponseBody: []byte(`{"error":{"message":"synthetic-source"}}`)}
+			h.handleFailoverExhausted(c, f, service.PlatformGemini, stream)
+			require.NotContains(t, rec.Body.String(), "synthetic-source")
+			require.Equal(t, match, c.GetBool(service.OpsSkipPassthroughKey))
+			if match && !stream {
+				require.Equal(t, 422, rec.Code)
+			}
+		}
+	}
+}
+
 func TestProtectedOpenAIExhaustedRuleUsesStatusOnly(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		rec := httptest.NewRecorder()

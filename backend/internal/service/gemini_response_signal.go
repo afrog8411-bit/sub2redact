@@ -325,6 +325,16 @@ func (s *GeminiMessagesCompatService) markGeminiResponseSignal(c *gin.Context, a
 		return
 	}
 	message := sanitizeUpstreamErrorMessage(strings.TrimSpace(sig.Message))
+	if IsPrivacyProtected(c) {
+		// A provider-supplied Google status or block reason may contain echoed
+		// text. The signal kind and status carry the scheduling/SLA decision.
+		switch sig.Kind {
+		case geminiSignalError:
+			sig.Reason = "UPSTREAM_ERROR"
+		case geminiSignalPromptBlocked:
+			sig.Reason = "PROMPT_BLOCKED"
+		}
+	}
 	switch sig.Kind {
 	case geminiSignalPromptBlocked, geminiSignalContentFilter:
 		MarkOpsStreamErrorValue(c, OpsStreamError{
@@ -339,7 +349,7 @@ func (s *GeminiMessagesCompatService) markGeminiResponseSignal(c *gin.Context, a
 	}
 
 	detail := ""
-	if sig.Detail != "" && s != nil && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if sig.Detail != "" && s != nil && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody && !IsPrivacyProtected(c) {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048

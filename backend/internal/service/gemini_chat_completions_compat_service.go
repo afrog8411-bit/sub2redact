@@ -28,7 +28,9 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 	c *gin.Context,
 	account *Account,
 	body []byte,
-) (*ForwardResult, error) {
+) (result *ForwardResult, returnedErr error) {
+	ctx = geminiForwardContext(ctx, c)
+	defer protectGeminiForwardError(c, &returnedErr)
 	startTime := time.Now()
 
 	var ccReq apicompat.ChatCompletionsRequest
@@ -218,7 +220,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	if requestID == "" {
 		requestID = resp.Header.Get("x-goog-request-id")
 	}
-	if requestID != "" {
+	if requestID != "" && !IsPrivacyProtected(c) {
 		c.Header("x-request-id", requestID)
 	}
 
@@ -875,7 +877,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		}
 		if err != nil {
 			if geminiStreamAbortedWithBillableOutput(c, err, &usage) {
-				logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] Client disconnected during chat completions stream, billing collected usage: %v", err)
+				logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] Client disconnected during chat completions stream, billing collected usage: %v", gatewayReportedError(IsPrivacyProtected(c), err))
 				clientDisconnect = true
 				return streamResult(), nil
 			}
@@ -1049,6 +1051,7 @@ func (s *GeminiMessagesCompatService) writeGeminiOpenAIMappedError(
 }
 
 func (s *GeminiMessagesCompatService) writeChatCompletionsError(c *gin.Context, status int, errType, message string) error {
+	message = gatewayClientErrorMessage(c, message)
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"type":    errType,

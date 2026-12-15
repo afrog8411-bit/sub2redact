@@ -244,6 +244,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 				return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: cw.Disconnected()}, nil
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if disconnect, handled := handleStreamReadError(ev.err, cw.Disconnected(), "antigravity gemini"); handled {
 					return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: disconnect}, nil
 				}
@@ -286,7 +287,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 						if cand, ok := candidates[0].(map[string]any); ok {
 							if fr, ok := cand["finishReason"].(string); ok && fr == "MALFORMED_FUNCTION_CALL" {
 								logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] MALFORMED_FUNCTION_CALL detected in forward stream")
-								if content, ok := cand["content"]; ok {
+								if content, ok := cand["content"]; ok && !IsPrivacyProtected(c) {
 									if b, err := json.Marshal(content); err == nil {
 										logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Malformed content: %s", string(b))
 									}
@@ -436,6 +437,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 				goto returnResponse
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if errors.Is(ev.err, bufio.ErrTooLong) {
 					logger.LegacyPrintf("service.antigravity_gateway", "SSE line too long (antigravity non-stream): max_size=%d error=%v", maxLineSize, ev.err)
 				}
@@ -484,7 +486,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 				if cand, ok := candidates[0].(map[string]any); ok {
 					if fr, ok := cand["finishReason"].(string); ok && fr == "MALFORMED_FUNCTION_CALL" {
 						logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] MALFORMED_FUNCTION_CALL detected in forward non-stream collect")
-						if content, ok := cand["content"]; ok {
+						if content, ok := cand["content"]; ok && !IsPrivacyProtected(c) {
 							if b, err := json.Marshal(content); err == nil {
 								logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Malformed content: %s", string(b))
 							}
@@ -530,7 +532,7 @@ returnResponse:
 
 	respBody, err := json.Marshal(finalResponse)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal response: %w", err)
+		return nil, fmt.Errorf("failed to marshal response: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 	}
 	c.Data(http.StatusOK, "application/json", respBody)
 
@@ -659,6 +661,15 @@ func (s *AntigravityGatewayService) writeClaudeError(c *gin.Context, status int,
 
 // WriteMappedClaudeError 导出版本，供 handler 层使用（如 fallback 错误处理）
 func (s *AntigravityGatewayService) WriteMappedClaudeError(c *gin.Context, account *Account, upstreamStatus int, upstreamRequestID string, body []byte) error {
+	if IsPrivacyProtected(c) && len(body) == 0 {
+		if decision, ok := c.Get(antigravityPromptRuleKey); ok {
+			if rule, ok := decision.(protectedOpenAIRuleDecision); ok {
+				if status, matched := rule.apply(c); matched {
+					return s.writeClaudeError(c, status, "upstream_error", "Upstream request failed")
+				}
+			}
+		}
+	}
 	return s.writeMappedClaudeError(c, account, upstreamStatus, upstreamRequestID, body)
 }
 
@@ -683,7 +694,9 @@ func (s *AntigravityGatewayService) writeMappedClaudeError(c *gin.Context, accou
 	})
 
 	// 记录上游错误详情便于排障（可选：由配置控制；不回显到客户端）
-	if logBody {
+	if IsPrivacyProtected(c) {
+		upstreamMsg = ""
+	} else if logBody {
 		logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] upstream_error status=%d body=%s", upstreamStatus, truncateForLog(body, maxBytes))
 	}
 
@@ -694,7 +707,7 @@ func (s *AntigravityGatewayService) writeMappedClaudeError(c *gin.Context, accou
 	); matched {
 		c.JSON(ptStatus, gin.H{
 			"type":  "error",
-			"error": gin.H{"type": ptErrType, "message": ptErrMsg},
+			"error": gin.H{"type": ptErrType, "message": gatewayClientErrorMessage(c, ptErrMsg)},
 		})
 		if upstreamMsg == "" {
 			return fmt.Errorf("upstream error: %d", upstreamStatus)
@@ -856,6 +869,7 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 				goto returnResponse
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if errors.Is(ev.err, bufio.ErrTooLong) {
 					logger.LegacyPrintf("service.antigravity_gateway", "SSE line too long (antigravity claude non-stream): max_size=%d error=%v", maxLineSize, ev.err)
 				}
@@ -941,13 +955,17 @@ returnResponse:
 	// 序列化为 JSON（Gemini 格式）
 	geminiBody, err := json.Marshal(finalResponse)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal gemini response: %w", err)
+		return nil, nil, fmt.Errorf("failed to marshal gemini response: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 	}
 
 	// 转换 Gemini 响应为 Claude 格式
 	claudeResp, agUsage, err := antigravity.TransformGeminiToClaude(geminiBody, originalModel)
 	if err != nil {
-		logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] transform_error error=%v body=%s", err, string(geminiBody))
+		if IsPrivacyProtected(c) {
+			err = gatewayReportedError(true, err)
+		} else {
+			logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] transform_error error=%v body=%s", err, string(geminiBody))
+		}
 		return nil, nil, fmt.Errorf("failed to parse upstream response: %w", err)
 	}
 
@@ -1152,6 +1170,7 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 				return &antigravityStreamResult{usage: convertUsage(agUsage), firstTokenMs: firstTokenMs, clientDisconnect: cw.Disconnected()}, nil
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if disconnect, handled := handleStreamReadError(ev.err, cw.Disconnected(), "antigravity claude"); handled {
 					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs, clientDisconnect: disconnect}, nil
 				}

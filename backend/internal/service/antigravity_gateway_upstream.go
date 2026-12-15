@@ -18,6 +18,7 @@ import (
 
 // ForwardUpstream 使用 base_url + /v1/messages + 双 header 认证透传上游 Claude 请求
 func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.Context, account *Account, body []byte) (*ForwardResult, error) {
+	ctx = antigravityRequestContext(ctx, c)
 	beginUpstreamResponseModelObservation(c)
 	startTime := time.Now()
 	sessionID := getSessionID(c)
@@ -34,7 +35,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	// 解析请求获取模型信息
 	var claudeReq antigravity.ClaudeRequest
 	if err := json.Unmarshal(body, &claudeReq); err != nil {
-		return nil, fmt.Errorf("parse claude request: %w", err)
+		return nil, fmt.Errorf("parse claude request: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 	}
 	if strings.TrimSpace(claudeReq.Model) == "" {
 		return nil, fmt.Errorf("missing model")
@@ -55,7 +56,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	// 创建请求
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("create upstream request: %w", err)
+		return nil, fmt.Errorf("create upstream request: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 	}
 
 	// 设置请求头
@@ -80,6 +81,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	// 发送请求
 	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 	if err != nil {
+		err = gatewayReportedError(IsPrivacyProtected(c), err)
 		logger.LegacyPrintf("service.antigravity_gateway", "%s upstream request failed: %v", prefix, err)
 		return nil, fmt.Errorf("upstream request failed: %w", err)
 	}
@@ -94,10 +96,13 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 			s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
 		}
 
-		// 透传上游错误
-		c.Header("Content-Type", resp.Header.Get("Content-Type"))
-		c.Status(resp.StatusCode)
-		_, _ = c.Writer.Write(respBody)
+		if IsPrivacyProtected(c) {
+			_ = s.writeClaudeError(c, resp.StatusCode, "upstream_error", "Upstream request failed")
+		} else {
+			c.Header("Content-Type", resp.Header.Get("Content-Type"))
+			c.Status(resp.StatusCode)
+			_, _ = c.Writer.Write(respBody)
+		}
 
 		return &ForwardResult{
 			Model: originalModel,
@@ -125,7 +130,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		// 非流式响应：直接透传
 		respBody, err := ReadUpstreamResponseBody(resp.Body, s.antigravitySSEConfig(), c, anthropicTooLargeError)
 		if err != nil {
-			return nil, fmt.Errorf("read upstream response: %w", err)
+			return nil, fmt.Errorf("read upstream response: %w", gatewayReportedError(IsPrivacyProtected(c), err))
 		}
 
 		// 提取 usage
@@ -245,6 +250,7 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 				return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: cw.Disconnected()}
 			}
 			if ev.err != nil {
+				ev.err = gatewayReportedError(IsPrivacyProtected(c), ev.err)
 				if disconnect, handled := handleStreamReadError(ev.err, cw.Disconnected(), "antigravity upstream"); handled {
 					return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: disconnect}
 				}

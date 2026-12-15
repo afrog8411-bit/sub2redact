@@ -127,10 +127,7 @@ func (r protectedOpenAIRuleDecision) apply(c *gin.Context) (int, bool) {
 // ApplyProtectedOpenAIHTTPRule exposes only the status of the selected rule.
 // Local errors can enter the handler without going through Forward.
 func (e *UpstreamFailoverError) ApplyProtectedOpenAIHTTPRule(c *gin.Context, svc *ErrorPassthroughService) (int, bool) {
-	if e.protectedRule != nil {
-		return e.protectedRule.http.apply(c)
-	}
-	return matchProtectedOpenAIRule(svc, PlatformOpenAI, e.StatusCode, e.ResponseBody).apply(c)
+	return e.ApplyProtectedGatewayRule(c, svc, PlatformOpenAI)
 }
 
 func protectedOpenAIFailover(c *gin.Context, source *UpstreamFailoverError) *UpstreamFailoverError {

@@ -140,6 +140,9 @@ func (s *GeminiMessagesCompatService) loadGeminiResponsesState(
 	c *gin.Context,
 	responseID string,
 ) (*geminiResponsesStoredState, error) {
+	if IsPrivacyProtected(c) || PrivacyProtectedContext(ctx) {
+		return nil, ErrGeminiResponsesStateNotFound
+	}
 	responseID = strings.TrimSpace(responseID)
 	if responseID == "" || len(responseID) > geminiResponsesStateMaxIDBytes {
 		return nil, ErrGeminiResponsesStateNotFound
@@ -190,6 +193,9 @@ func (s *GeminiMessagesCompatService) saveGeminiResponsesState(
 	resolvedInputItems []json.RawMessage,
 	outputs []apicompat.ResponsesOutput,
 ) {
+	if IsPrivacyProtected(c) || PrivacyProtectedContext(ctx) {
+		return
+	}
 	responseID = strings.TrimSpace(responseID)
 	if responseID == "" || len(responseID) > geminiResponsesStateMaxIDBytes {
 		return
@@ -245,7 +251,7 @@ func (s *GeminiMessagesCompatService) resolveGeminiResponsesPreviousHistory(
 	c *gin.Context,
 	body []byte,
 ) (rewrittenBody []byte, resolvedInputItems []json.RawMessage, shouldStore bool, prevID string, err error) {
-	shouldStore = true
+	shouldStore = !IsPrivacyProtected(c) && !PrivacyProtectedContext(ctx)
 	if storeVal := gjson.GetBytes(body, "store"); storeVal.Exists() && storeVal.Type == gjson.False {
 		shouldStore = false
 	}

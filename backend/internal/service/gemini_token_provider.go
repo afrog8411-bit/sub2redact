@@ -96,7 +96,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		if lockErr == nil && locked {
 			defer func() { _ = p.tokenCache.ReleaseRefreshLock(ctx, cacheKey) }()
 		} else if lockErr != nil {
-			slog.Warn("gemini_token_lock_failed", "account_id", account.ID, "error", lockErr)
+			slog.Warn("gemini_token_lock_failed", "account_id", account.ID, "error", gatewayReportedError(PrivacyProtectedContext(ctx), lockErr))
 		}
 	}
 
@@ -125,7 +125,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 
 		detected, tierID, err := p.geminiOAuthService.fetchProjectID(ctx, accessToken, proxyURL)
 		if err != nil {
-			log.Printf("[GeminiTokenProvider] Auto-detect project_id failed: %v, fallback to AI Studio API mode", err)
+			log.Printf("[GeminiTokenProvider] Auto-detect project_id failed: %v, fallback to AI Studio API mode", gatewayReportedError(PrivacyProtectedContext(ctx), err))
 			return accessToken, nil
 		}
 		detected = strings.TrimSpace(detected)

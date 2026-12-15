@@ -214,6 +214,7 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 	account *Account,
 	request antigravityCompatRequest,
 ) (*ForwardResult, error) {
+	ctx = antigravityRequestContext(ctx, c)
 	beginUpstreamResponseModelObservation(c)
 	call, err := s.prepareAntigravityCompatCall(ctx, c, account, request)
 	if err != nil {
@@ -420,7 +421,7 @@ func antigravityCompatProxyURL(account *Account) string {
 
 func (s *AntigravityGatewayService) handleAntigravityCompatTransportError(c *gin.Context, err error) error {
 	if switchErr, ok := IsAntigravityAccountSwitchError(err); ok {
-		return switchErr.failoverError()
+		return protectedGatewayFailover(c, PlatformAntigravity, switchErr.failoverError())
 	}
 	if c.Request.Context().Err() != nil {
 		return s.writeAntigravityCompatError(c, antigravityStatusClientClosed, "client_disconnected", "Client disconnected before upstream response")
@@ -532,14 +533,14 @@ func (s *AntigravityGatewayService) handleAntigravityCompatHTTPError(
 			event.Scope = string(GatewayFailureScopeAccount)
 			event.Reason = string(AntigravityCredentialRejectedReason)
 			appendOpsUpstreamError(c, event)
-			return antigravityCredentialRejectedError(resp, body)
+			return protectedGatewayFailover(c, account.Platform, antigravityCredentialRejectedError(resp, body))
 		}
 		appendOpsUpstreamError(c, event)
-		return &UpstreamFailoverError{
+		return protectedGatewayFailover(c, account.Platform, &UpstreamFailoverError{
 			StatusCode:      resp.StatusCode,
 			ResponseBody:    body,
 			ResponseHeaders: resp.Header.Clone(),
-		}
+		})
 	}
 	return s.writeMappedAntigravityCompatError(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), body)
 }
@@ -597,6 +598,7 @@ func (s *AntigravityGatewayService) writeMappedAntigravityCompatError(
 		Kind:               "http_error",
 		Message:            message,
 	})
+	message = gatewayClientErrorMessage(c, message)
 	c.JSON(mapUpstreamStatusCode(upstreamStatus), gin.H{
 		"error": gin.H{
 			"message": getPassthroughOrDefault(message, "Upstream request failed"),

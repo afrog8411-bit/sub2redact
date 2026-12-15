@@ -2182,6 +2182,15 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 		return
 	}
 
+	if service.IsPrivacyProtected(c) {
+		if status, matched := failoverErr.ApplyProtectedGatewayRule(c, h.errorPassthroughService, platform); matched {
+			h.handleStreamingAwareError(c, status, "upstream_error", "Upstream request failed", streamStarted)
+			return
+		}
+		h.handleFailoverExhaustedSimple(c, statusCode, streamStarted)
+		return
+	}
+
 	// 先检查透传规则
 	if h.errorPassthroughService != nil && len(responseBody) > 0 {
 		if rule := h.errorPassthroughService.MatchRule(platform, statusCode, responseBody); rule != nil {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -27,6 +28,43 @@ func gatewayClientErrorMessage(c *gin.Context, message string) string {
 		return "Upstream request failed"
 	}
 	return message
+}
+
+// Decide the rule while the payload is local to the provider adapter. Only an
+// exhausted attempt may apply SkipMonitoring. Do not mutate the upstream error:
+// it can still be in use by retry or account-health classification.
+func protectedGatewayFailover(c *gin.Context, platform string, source *UpstreamFailoverError) *UpstreamFailoverError {
+	if source == nil || !IsPrivacyProtected(c) || source.protectedRule != nil {
+		return source
+	}
+	safe := *source
+	safe.protectedRule = &protectedOpenAIFailoverRules{
+		http: matchProtectedOpenAIRule(getBoundErrorPassthroughService(c), platform, source.StatusCode, source.ResponseBody),
+	}
+	safe.ResponseHeaders = nil
+	safe.ResponseBody = nil
+	safe.StreamFailedFrame = nil
+	if source.StatusCode == http.StatusTooManyRequests {
+		if delay, ok := parseUpstreamRetryAfterDelay(source.ResponseHeaders, source.ResponseBody); ok && delay > 0 {
+			safe.ResponseHeaders = http.Header{"Retry-After": {strconv.FormatFloat(delay.Seconds(), 'f', -1, 64)}}
+		}
+	}
+	if source.ClientMessage != "" {
+		safe.ClientMessage = "Upstream request failed"
+	}
+	if IsOpenAISilentRefusalErrorBody(source.ResponseBody) {
+		safe.ResponseBody = openAISilentRefusalErrorBody()
+	}
+	return &safe
+}
+
+// ApplyProtectedGatewayRule also handles errors created locally, for which
+// the provider did not precompute a decision.
+func (e *UpstreamFailoverError) ApplyProtectedGatewayRule(c *gin.Context, svc *ErrorPassthroughService, platform string) (int, bool) {
+	if e.protectedRule != nil {
+		return e.protectedRule.http.apply(c)
+	}
+	return matchProtectedOpenAIRule(svc, platform, e.StatusCode, e.ResponseBody).apply(c)
 }
 
 // Keep errors.Is/As working for cancellation, timeouts and size limits without

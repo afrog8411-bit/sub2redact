@@ -88,5 +88,5 @@ func (s *AntigravityGatewayService) handleUpstreamErrorAfterRetryLoop(
 		logger.LegacyPrintf("service.antigravity_gateway", "%s status=%d bare_429_cooldown_skipped account=%d (after retry loop)", prefix, statusCode, account.ID)
 		return nil
 	}
-	return s.handleUpstreamError(ctx, prefix, account, statusCode, headers, body, requestedModel, groupID, sessionHash, isStickySession)
+	return s.handleUpstreamError(antigravityRequestContext(ctx, c), prefix, account, statusCode, headers, body, requestedModel, groupID, sessionHash, isStickySession)
 }

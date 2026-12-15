@@ -39,7 +39,9 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(
 	c *gin.Context,
 	account *Account,
 	body []byte,
-) (*ForwardResult, error) {
+) (result *ForwardResult, returnedErr error) {
+	ctx = geminiForwardContext(ctx, c)
+	defer protectGeminiForwardError(c, &returnedErr)
 	startTime := time.Now()
 
 	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
@@ -204,6 +206,7 @@ func (s *GeminiMessagesCompatService) writeGeminiResponsesJSON(
 
 func (s *GeminiMessagesCompatService) writeGeminiResponsesError(c *gin.Context, status int, errType, code, param, message string) error {
 	MarkResponseCommitted(c)
+	message = gatewayClientErrorMessage(c, message)
 	errBody := gin.H{
 		"type":    errType,
 		"message": message,

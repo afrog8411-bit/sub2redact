@@ -25,10 +25,17 @@ var geminiTransportFailoverBody = []byte(`{"error":{"code":502,"message":"Upstre
 //
 // 本函数不写响应：响应归 handler 所有（换号，或耗尽后按端点格式渲染错误）。
 func (s *GeminiMessagesCompatService) handleUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error) error {
+	protected := IsPrivacyProtected(c) || PrivacyProtectedContext(ctx)
 	if isClientCanceledTransportError(ctx, err) {
+		if protected {
+			return context.Canceled
+		}
 		return err
 	}
-	safeErr := sanitizeUpstreamErrorMessage(err.Error())
+	safeErr := "Gemini upstream transport error"
+	if !protected {
+		safeErr = sanitizeUpstreamErrorMessage(err.Error())
+	}
 	setOpsUpstreamError(c, 0, safeErr, "")
 	event := OpsUpstreamErrorEvent{
 		Platform:           account.Platform,
@@ -42,6 +49,12 @@ func (s *GeminiMessagesCompatService) handleUpstreamTransportError(ctx context.C
 	appendOpsUpstreamError(c, event)
 
 	if errors.Is(err, context.Canceled) || (errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		if protected {
+			if errors.Is(err, context.Canceled) {
+				return context.Canceled
+			}
+			return context.DeadlineExceeded
+		}
 		return err
 	}
 
