@@ -1,5 +1,7 @@
 # M0 引擎复用决策
 
+这是历史决策。当前正式选取版本、文件和补丁以[双上游锁定清单](../upstream/README.md)为准，最新能力见 [RC17](rc17.md)。
+
 2026-12-15 · [开发计划](../../docs/superpowers/plans/2026-12-14-sub2redact.md) · [原型与选型证据](../../docs/superpowers/specs/2026-12-14-sub2redact.md) · [当前验收范围](client-matrix.md)
 
 **采用 Magpie 的规则扫描和可选的 AstrLink Guard 本地 CPU 推理。** 网关自己解析受支持的协议、执行策略、替换和还原。默认使用规则，增强模式按 Key 选择。服务端仍接触原文，漏检内容可能发往供应商。本决策适用于隔离候选版，不能证明生产流量已受保护。

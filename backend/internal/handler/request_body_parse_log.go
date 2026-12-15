@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"errors"
 	"strconv"
 
+	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
 
@@ -11,6 +14,18 @@ import (
 // failure. 256 bytes is enough to see the structural context (model field,
 // first content block / trailing brace) without dumping user payloads.
 const parseFailureSnippetLen = 256
+
+// Protected requests never log payload fragments or error strings from parsers.
+// Even a recognized secret can be split by a head/tail truncation boundary.
+func logGatewayParseFailure(c *gin.Context, log *zap.Logger, body []byte, err error) {
+	if service.IsPrivacyProtected(c) {
+		if log != nil {
+			log.Warn("parse request body failed", zap.Int("body_len", len(body)))
+		}
+		return
+	}
+	logRequestBodyParseFailure(log, body, err)
+}
 
 // logRequestBodyParseFailure records the real reason a request body failed
 // JSON parsing/validation. The client keeps receiving the generic
@@ -37,7 +52,7 @@ func logRequestBodyParseFailure(reqLog *zap.Logger, body []byte, err error) {
 	}
 
 	fields := []zap.Field{
-		zap.Error(err),
+		zap.Error(errors.New(magpie.ScrubDiagnostic(err.Error()))),
 		zap.Int("body_len", len(body)),
 		zap.String("body_head", sanitizeBodySnippet(head)),
 	}
@@ -50,5 +65,5 @@ func logRequestBodyParseFailure(reqLog *zap.Logger, body []byte, err error) {
 // sanitizeBodySnippet escapes control characters and invalid UTF-8 so the
 // snippet is always a single printable log line.
 func sanitizeBodySnippet(b []byte) string {
-	return strconv.Quote(string(b))
+	return strconv.Quote(magpie.ScrubDiagnostic(string(b)))
 }

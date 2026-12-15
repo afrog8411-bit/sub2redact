@@ -3,9 +3,13 @@
 package handler
 
 import (
+	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -97,4 +101,23 @@ func TestLogRequestBodyParseFailure_NilLoggerNoPanic(t *testing.T) {
 	require.NotPanics(t, func() {
 		logRequestBodyParseFailure(nil, []byte(`{`), nil)
 	})
+}
+
+func TestPrivacyParseFailureOmitProtectedBody(t *testing.T) {
+	log, logs := newObservedLogger(t)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	req := httptest.NewRequest("POST", "/v1/messages", nil)
+	c.Request = req.WithContext(service.WithPrivacyProtection(req.Context()))
+	logGatewayParseFailure(c, log, []byte("synthetic-private-text"), errors.New("synthetic-sensitive-error"))
+	fields := loggedFields(t, logs)
+	require.Len(t, fields, 1)
+	require.Equal(t, len("synthetic-private-text"), fields["body_len"])
+}
+func TestPrivacyScrubDiagnostic(t *testing.T) {
+	const fake = "sk-proj-abcDEFGHIJKL1234567890abcdefGHIJKL789009"
+	log, logs := newObservedLogger(t)
+	logGatewayParseFailure(nil, log, []byte("API_KEY="+fake), errors.New("API_KEY="+fake))
+	fields := loggedFields(t, logs)
+	require.NotContains(t, fields["body_head"], fake)
+	require.NotContains(t, fields["error"], fake)
 }

@@ -1,0 +1,12 @@
+# Optional PP-OCRv6 reader for keys with image OCR explicitly enabled.
+services:
+  sub2api:
+    environment:
+      SUB2REDACT_PPOCR_DIR: /opt/sub2redact/pp-ocr
+    volumes:
+      - type: bind
+        source: "${SUB2REDACT_PPOCR_HOST_DIR:?choose a verified PP-OCRv6 directory}"
+        target: /opt/sub2redact/pp-ocr
+        read_only: true
+        bind:
+          create_host_path: false

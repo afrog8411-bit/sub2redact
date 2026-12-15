@@ -66,3 +66,7 @@ func VisitWords(text string, words []string, anyCase, whole bool, visit func(str
 }
 
 func WholeWord(text string, start, end int) bool { return redact.WholeWord(text, start, end) }
+
+// ScrubDiagnostic irreversibly removes recognized credentials. Do not use
+// this as permission to log protected content.
+func ScrubDiagnostic(s string) string { return redact.Scrub(s) }
