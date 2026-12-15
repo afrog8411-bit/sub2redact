@@ -9,7 +9,6 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
-	"net/http"
 	"net/textproto"
 	"regexp"
 	"slices"
@@ -34,14 +33,14 @@ var imageChoices = map[string][]string{
 }
 
 type imagePart struct {
-	name, mime string
-	data       []byte
+	name, filename, mime string
+	data                 []byte
 }
 
 type imageEnvelope struct {
-	fields       map[string]any
-	parts        []imagePart
-	count, total int
+	fields map[string]any
+	parts  []imagePart
+	count  int
 }
 
 // PrepareImageContext rebuilds the entire wire envelope. Never reuse the
@@ -158,11 +157,11 @@ func (r *imageEnvelope) field(name string, v gjson.Result, form bool) error {
 	return nil
 }
 
-func (r *imageEnvelope) add(ctx context.Context, name string, raw []byte) error {
+func (r *imageEnvelope) recordPart(ctx context.Context, name string) error {
 	if ctx.Err() != nil {
 		return ErrUnavailable
 	}
-	if name == "image" {
+	if name == "image" || name == "image[]" {
 		r.count++
 		if r.count > 16 {
 			return ErrUnsupported
@@ -174,15 +173,6 @@ func (r *imageEnvelope) add(ctx context.Context, name string, raw []byte) error 
 			}
 		}
 	}
-	data, typ, err := SanitizeImage(raw)
-	if err != nil {
-		return err
-	}
-	r.total += len(data)
-	if r.total > MaxMediaBytes {
-		return ErrUnsupported
-	}
-	r.parts = append(r.parts, imagePart{name, typ, data})
 	return nil
 }
 
@@ -197,15 +187,21 @@ func (r *imageEnvelope) inline(ctx context.Context, name string, v gjson.Result)
 			v = obj["url"]
 		}
 	}
-	prefix, payload, ok := strings.Cut(v.Str, ",")
-	if v.Type != gjson.String || !ok || !slices.Contains([]string{"data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"}, prefix) {
+	if v.Type != gjson.String {
 		return ErrUnsupported
 	}
-	raw, err := decodeAttachment(payload, MaxImageBytes)
-	if err != nil || "data:"+http.DetectContentType(raw)+";base64" != prefix {
+	if strings.HasPrefix(v.Str, "data:") {
+		prefix, payload, ok := strings.Cut(v.Str, ",")
+		if !ok || !slices.Contains([]string{"data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"}, prefix) {
+			return ErrUnsupported
+		}
+		if base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) > MaxImageBytes || !attachmentBase64(payload) {
+			return ErrUnsupported
+		}
+	} else if !attachmentHTTPS(v.Str) {
 		return ErrUnsupported
 	}
-	return r.add(ctx, name, raw)
+	return r.recordPart(ctx, name)
 }
 
 func (r *imageEnvelope) readJSON(ctx context.Context, body []byte, edit bool) error {
@@ -241,11 +237,15 @@ func (r *imageEnvelope) readJSON(ctx context.Context, body []byte, edit bool) er
 			}
 			err = r.inline(ctx, name, v)
 		default:
-			err = r.field(name, v, false)
+			if err := r.field(name, v, false); err != nil {
+				return err
+			}
+			continue
 		}
 		if err != nil {
 			return err
 		}
+		r.fields[name] = json.RawMessage(v.Raw)
 	}
 	return nil
 }
@@ -270,7 +270,6 @@ func (r *imageEnvelope) readForm(ctx context.Context, body []byte, boundary stri
 			if !edit {
 				return ErrUnsupported
 			}
-			name = strings.TrimSuffix(name, "[]")
 			limit = MaxImageBytes
 		} else if part.FileName() != "" {
 			return ErrUnsupported
@@ -280,7 +279,22 @@ func (r *imageEnvelope) readForm(ctx context.Context, body []byte, boundary stri
 			return ErrUnsupported
 		}
 		if file {
-			err = r.add(ctx, name, data)
+			filename, typ := part.FileName(), part.Header.Get("Content-Type")
+			if len(data) == 0 || strings.ContainsAny(filename, "\r\n\x00") {
+				return ErrUnsupported
+			}
+			if typ != "" {
+				if _, _, err := mime.ParseMediaType(typ); err != nil {
+					return ErrUnsupported
+				}
+			}
+			if hasCredentialLiteral(filename) || hasCredentialLiteral(typ) {
+				return ErrBlocked
+			}
+			if err := r.recordPart(ctx, name); err != nil {
+				return err
+			}
+			r.parts = append(r.parts, imagePart{name, filename, typ, data})
 		} else {
 			s := string(data)
 			err = r.field(name, gjson.Result{Type: gjson.String, Str: s, Raw: s}, true)
@@ -294,18 +308,6 @@ func (r *imageEnvelope) readForm(ctx context.Context, body []byte, boundary stri
 func (r *imageEnvelope) encode(media string) ([]byte, string, error) {
 	delete(r.fields, "user")
 	if media == "application/json" {
-		var images []map[string]string
-		for _, part := range r.parts {
-			obj := map[string]string{"image_url": "data:" + part.mime + ";base64," + base64.StdEncoding.EncodeToString(part.data)}
-			if part.name == "image" {
-				images = append(images, obj)
-			} else {
-				r.fields[part.name] = obj
-			}
-		}
-		if len(images) > 0 {
-			r.fields["images"] = images
-		}
 		body, err := json.Marshal(r.fields)
 		return body, media, err
 	}
@@ -316,14 +318,16 @@ func (r *imageEnvelope) encode(media string) ([]byte, string, error) {
 			return nil, "", err
 		}
 	}
-	for i, part := range r.parts {
-		name := part.name
-		if name == "image" && r.count > 1 {
-			name = "image[]"
-		}
+	for _, part := range r.parts {
 		header := make(textproto.MIMEHeader)
-		header.Set("Content-Type", part.mime)
-		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="upload-%d.%s"`, name, i, strings.TrimPrefix(part.mime, "image/")))
+		if part.mime != "" {
+			header.Set("Content-Type", part.mime)
+		}
+		disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.name})
+		if part.filename != "" {
+			disposition = multipart.FileContentDisposition(part.name, part.filename)
+		}
+		header.Set("Content-Disposition", disposition)
 		dst, err := w.CreatePart(header)
 		if err != nil {
 			return nil, "", err

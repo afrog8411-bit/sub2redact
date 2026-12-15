@@ -47,7 +47,7 @@ func TestNativeInlineImages(t *testing.T) {
 		}
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, "data:image/png;base64,"))
 		require.NoError(t, err)
-		require.NotContains(t, string(raw), "metadata")
+		require.Equal(t, b.Bytes(), raw)
 		img, err := png.Decode(bytes.NewReader(raw))
 		require.NoError(t, err)
 		require.Equal(t, image.Rect(0, 0, 3, 2), img.Bounds())
@@ -66,11 +66,6 @@ func TestNativeInlineDocuments(t *testing.T) {
 				data = base64.StdEncoding.EncodeToString([]byte(text))
 			}
 			x, err := attachmentFixture(t, tc.protocol, fmt.Sprintf(tc.content, data))
-			if strings.HasPrefix(text, "Bearer") {
-				require.ErrorIs(t, err, ErrBlocked)
-				require.Nil(t, x.Body)
-				continue
-			}
 			require.NoError(t, err)
 			masked := gjson.GetBytes(x.Body, tc.path).Str
 			if tc.protocol != "messages" {
@@ -79,28 +74,39 @@ func TestNativeInlineDocuments(t *testing.T) {
 				require.NoError(t, err)
 				masked = string(raw)
 			}
-			require.NotContains(t, masked, "outlook")
+			require.Equal(t, text, masked)
+			require.False(t, x.Active())
 			require.Equal(t, text, x.Restore(masked))
 		}
+	}
+}
+
+func TestNativeOpaqueReferences(t *testing.T) {
+	for _, content := range []string{
+		`{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}`,
+		`{"type":"input_image","image_url":"https://example.org/photo.png"}`,
+		`{"type":"input_file","file_url":"https://example.org/notes.pdf"}`,
+	} {
+		x, err := attachmentFixture(t, "responses", content)
+		require.NoError(t, err)
+		require.JSONEq(t, content, gjson.GetBytes(x.Body, "input.0.content.0").Raw)
+		require.False(t, x.Active())
 	}
 }
 
 func TestNativeAttachmentRejections(t *testing.T) {
 	const file = `{"type":"input_file","filename":"a.txt","file_data":"YWJj"}`
 	for _, content := range []string{
-		`{"type":"input_image","image_url":"https://example.org/photo.png"}`,
-		`{"type":"input_image","image_url":"data:image/png;base64,YWJj"}`,
+		`{"type":"input_image","image_url":"http://localhost/photo.png"}`,
 		`{"type":"input_file","file_id":"file-a"}`,
-		strings.Replace(file, ".txt", ".pdf", 1), strings.Replace(file, "YWJj", "AA==", 1), strings.Replace(file, "YWJj", "/w==", 1), strings.Replace(file, "YWJj", "??", 1),
-		strings.Repeat(file+",", 16) + file,
-		strings.Replace(file, "YWJj", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), maxTextAttachmentBytes+1)), 1),
+		`{"type":"input_file","file_url":"https://example.org/a","file_data":"YWJj"}`,
+		strings.Replace(file, "YWJj", "??", 1), strings.Repeat(file+",", 16) + file,
 	} {
 		x, err := attachmentFixture(t, "responses", content)
 		require.ErrorIs(t, err, ErrUnsupported)
 		require.Nil(t, x.Body)
 	}
 }
-
 func TestNativeAttachmentBudget(t *testing.T) {
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 1, 1))))
@@ -108,7 +114,7 @@ func TestNativeAttachmentBudget(t *testing.T) {
 	imageBlock := `{"type":"input_image","image_url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(b.Bytes()) + `"}`
 	x, err := attachmentFixture(t, "responses", imageBlock)
 	require.NoError(t, err)
-	require.Less(t, len(x.Body), MaxChatBytes)
+	require.Greater(t, len(x.Body), MaxChatBytes)
 	for _, content := range []string{
 		`{"type":"input_text","text":"` + strings.Repeat("a", MaxChatBytes+1) + `"}`,
 		imageBlock + strings.Repeat(" ", MaxChatBytes),

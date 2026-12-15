@@ -24,8 +24,9 @@ var geminiShapes = map[string]nativeFields{
 	},
 	"count":       {"model": "id", "generateContentRequest": "request"},
 	"turn":        {"role": "=user model function system", "parts": "[]part"},
-	"part":        {"text": "text", "inlineData": "blob", "functionCall": "call", "functionResponse": "result"},
-	"blob":        {"mimeType": "mime", "data": "base64"},
+	"part":        {"text": "text", "inlineData": "blob", "fileData": "remoteFile", "functionCall": "call", "functionResponse": "result"},
+	"blob":        {"mimeType": "mime", "data": "base64", "displayName": "attachmentName"},
+	"remoteFile":  {"mimeType": "mime", "fileUri": "fileURL"},
 	"call":        {"name": "id", "args": "arguments", "id": "id"},
 	"result":      {"name": "id", "response": "arguments", "id": "id", "willContinue": "bool", "scheduling": "=SILENT WHEN_IDLE INTERRUPT"},
 	"tools":       {"functionDeclarations": "[]declaration", "googleSearch": "empty", "codeExecution": "empty"},
@@ -119,25 +120,28 @@ func (n *nativeRequest) geminiValue(kind string, v gjson.Result, depth int) (any
 		}
 	case "generation":
 		n.x.jsonOutput = m["responseMimeType"].Str == "application/json"
-	case "blob":
-		mime, data := m["mimeType"].Str, m["data"].Str
-		if mime == "" || data == "" {
+	case "blob", "remoteFile":
+		media := m["mimeType"].Str
+		if !validMediaType(media) {
 			return nil, ErrUnsupported
 		}
-		var cleaned any
-		switch mime {
-		case "text/plain":
-			cleaned, err = n.inlineText(data)
-		case "image/png", "image/jpeg", "image/webp":
-			cleaned, err = n.inlineImage(mime, data)
-			mime = sanitizedImageMIME(mime)
-		default:
+		field := "data"
+		if kind == "remoteFile" {
+			field = "fileUri"
+		}
+		data := m[field].Str
+		if (field == "data" && !attachmentBase64(data)) || (field == "fileUri" && !attachmentHTTPS(data)) {
 			return nil, ErrUnsupported
 		}
+		file, err := n.opaqueFile(data)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"mimeType": protocolLiteral(mime), "data": cleaned}, nil
+		result := map[string]any{"mimeType": protocolLiteral(media), field: file}
+		if name := m["displayName"]; name.Exists() {
+			result["displayName"], err = n.readAttachment("attachmentName", name)
+		}
+		return result, err
 	}
 	out := make(map[string]any, len(m))
 	for key, child := range m {

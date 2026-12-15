@@ -1,4 +1,4 @@
-"""Compare an upstream binary and RC13 on disposable loopback infrastructure."""
+"""Compare an upstream binary and RC14 on disposable loopback infrastructure."""
 import argparse
 import base64
 import contextlib
@@ -108,11 +108,20 @@ def exercise(root,stack,sql,redis_port,dbport,pw,programs,gate):
             count+=1
             require(len(provider.calls)==count,'provider count')
             _,wire,headers=provider.calls[-1]
-            require((EMAIL.encode() in wire)==(not protected),'unexpected upstream visibility')
+            # Check the prompt separately. The same synthetic address also
+            # occurs in attachment metadata and must be preserved there.
+            if path.endswith('/edits'):
+                require(png(True) in wire and (EMAIL+'.png').encode() in wire, 'attachment changed')
+                wire=wire.replace(png(True),b'').replace((EMAIL+'.png').encode(),b'')
+            if path==googlepath:
+                inline=json.loads(wire)['contents'][0]['parts'][1]['inlineData']
+                require(base64.b64decode(inline['data'])==EMAIL.encode(), 'text attachment changed')
+            require((EMAIL.encode() in wire)==(not protected),'unexpected prompt visibility')
             if protected:
                 require(EMAIL_MARKER.search(wire.decode('utf8','ignore')) and EMAIL not in headers and
-                        b'client-private' not in wire and google not in headers and key not in headers,'unprotected metadata')
+                        google not in headers and key not in headers,'unprotected metadata')
             require(EMAIL in json.dumps(json.loads(raw)),'visible reply not restored')
+        googlepath='/v1beta/models/gemini-2.5-flash:generateContent'
         model='gpt-image-1'
         generation='/v1/images/generations'
         post(generation,dict(model=model,prompt=EMAIL,size='1024x1024'))
@@ -120,13 +129,12 @@ def exercise(root,stack,sql,redis_port,dbport,pw,programs,gate):
         parts=[]
         for field,value in [('model',model),('prompt',EMAIL)]:
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'.encode())
-        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="client-private.png"\r\nContent-Type: image/png\r\n\r\n'.encode()+png(True)+f'\r\n--{boundary}--\r\n'.encode())
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{EMAIL}.png"\r\nContent-Type: image/png\r\n\r\n'.encode()+png(True)+f'\r\n--{boundary}--\r\n'.encode())
         post('/v1/images/edits',b''.join(parts),'multipart/form-data; boundary='+boundary)
-        googlepath='/v1beta/models/gemini-2.5-flash:generateContent'
-        post(googlepath,dict(contents=[dict(role='user',parts=[dict(text=EMAIL)])]))
+        post(googlepath,dict(contents=[dict(role='user',parts=[dict(text=EMAIL),dict(inlineData=dict(mimeType="text/plain",data=base64.b64encode(EMAIL.encode()).decode()))])]))
         if protected:
             post(generation,dict(model=model,prompt='API_KEY=sk-'+'Sample12'*5),expected=403)
-            post('/v1/images/edits',dict(model=model,prompt=EMAIL,image='https://example.invalid/example.png'),expected=422)
+            post('/v1/images/edits',dict(model=model,prompt=EMAIL,image='file:///unsupported'),expected=422)
             post(googlepath,dict(contents=[dict(role='user',parts=[dict(fileData=dict(fileUri='https://example.invalid'))])]),expected=422)
         m.until(lambda:int(sql('SELECT count(*) FROM usage_logs'))==count,'usage count',12)
         app.stop()
@@ -135,7 +143,7 @@ def exercise(root,stack,sql,redis_port,dbport,pw,programs,gate):
         if protected:
             require(EMAIL.encode() not in (root/(version+'.log')).read_bytes(),'application log marker')
             require(sql("SELECT count(*) FROM usage_logs l JOIN accounts a ON l.account_id=a.id WHERE a.name='dedicated' AND l.image_count>0")=='2','image account routing')
-        report[version]=dict(sha256=digest(programs[version]),successful=3,raw_email_visible=not protected,
+        report[version]=dict(sha256=digest(programs[version]),successful=3,raw_prompt_email_visible=not protected,attachment_bytes_preserved=True,
                              blocked=3 if protected else 0,reconciled=True)
     return dict(environment='isolated_synthetic',routes=['images/generations','images/edits','gemini generateContent'],
                 versions=report,total_usage_rows=count)

@@ -1,5 +1,11 @@
 # Sub2Redact 候选版交付与验收
 
+## RC14 仅对正文及图片提示词脱敏
+
+[最新处理范围](../tools/privacy-proof/media.md) · [实测对照](../tools/privacy-proof/rc14-media.json) · [切换演练](../tools/privacy-proof/rc14-smoke.json)
+
+取消 RC13 的图片重编码、元数据清除和附件内容脱敏。附件与消息正文分别处理，文件中与正文相同的字符串不参与替换。沿用原有计费与分组逻辑，数据库没有新增迁移。RC13 的附件处理描述仅供历史对照。
+
 ## RC13 图片、附件和 Gemini
 
 [接口与验证范围](../tools/privacy-proof/media.md) · [原版和候选版对照](../tools/privacy-proof/rc13-media.json) · [升级演练](../tools/privacy-proof/rc13-smoke.json)

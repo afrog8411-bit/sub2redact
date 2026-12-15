@@ -35,9 +35,9 @@ func TestPrivacyMediaBoundary(t *testing.T) {
 		require.NotContains(t, req.URL.RawQuery, key)
 		b, err := io.ReadAll(req.Body)
 		require.NoError(t, err)
-		require.NotContains(t, string(b), email)
-		require.NotContains(t, string(b), inline)
-		require.NotContains(t, string(b), file)
+
+		require.Contains(t, string(b), inline)
+
 		retry, err := req.GetBody()
 		require.NoError(t, err)
 		defer retry.Close()
@@ -54,10 +54,13 @@ func TestPrivacyMediaBoundary(t *testing.T) {
 			_, err = c.Writer.WriteString("data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"" + token + "\"}]},\"finishReason\":\"STOP\"}]}\n\n")
 			require.NoError(t, err)
 		case "/v1/chat/completions":
-			masked, err := base64.StdEncoding.DecodeString(gjson.GetBytes(b, "messages.0.content.1.file.file_data").String())
-			require.NoError(t, err)
-			require.Contains(t, string(masked), "{{EMAIL_")
-			c.JSON(200, gin.H{"choices": []any{gin.H{"message": gin.H{"role": "assistant", "content": string(masked)}}}})
+			content := gjson.GetBytes(b, "messages.0.content")
+			require.Equal(t, file, content.Get("1.file.file_data").Str)
+			require.Equal(t, email+".txt", content.Get("1.file.filename").Str)
+			masked := content.Get("2.text").Str
+			require.Contains(t, masked, "{{EMAIL_")
+			require.NotContains(t, masked, email)
+			c.JSON(200, gin.H{"choices": []any{gin.H{"message": gin.H{"role": "assistant", "content": masked}}}})
 		default:
 			t.Fatal("unexpected route")
 		}
@@ -67,7 +70,7 @@ func TestPrivacyMediaBoundary(t *testing.T) {
 	}
 	google := "/v1beta/models/gemini-2.5-flash:streamGenerateContent"
 	parts := `{"contents":[{"parts":[{"text":"` + text + `"},{"inlineData":{"mimeType":"image/png","data":"` + inline + `"}}]}]}`
-	chat := `{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + inline + `"}},{"type":"file","file":{"filename":"notes.txt","file_data":"` + file + `"}}]}]}`
+	chat := `{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + inline + `"}},{"type":"file","file":{"filename":"` + email + `.txt","file_data":"` + file + `"}},{"type":"text","text":"` + text + `"}]}]}`
 	for _, tc := range []struct {
 		path, body string
 		code       int
@@ -77,7 +80,7 @@ func TestPrivacyMediaBoundary(t *testing.T) {
 		{google + "?alt=sse&alt=json", parts, 422},
 		{google + "?other=data", parts, 422},
 		{google, strings.Replace(parts, text, "API_KEY=sk-"+strings.Repeat("Sample12", 5), 1), 403},
-		{"/v1/chat/completions", strings.Replace(chat, file, enc([]byte("API_KEY=sk-"+strings.Repeat("Sample12", 5))), 1), 403},
+		{"/v1/chat/completions", strings.Replace(chat, text, "API_KEY=sk-"+strings.Repeat("Sample12", 5), 1), 403},
 	} {
 		require.True(t, json.Valid([]byte(tc.body)))
 		req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))

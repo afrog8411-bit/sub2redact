@@ -10,6 +10,7 @@
         <strong class="mr-2 text-teal-900 dark:text-teal-200">{{ t('privacyCenter.noticeTitle') }}</strong>
         {{ t('privacyCenter.noticeRisk') }}
       </p>
+      <p>{{ t('privacyCenter.mediaScope') }}</p>
       <p>
         {{ t('privacyCenter.noticeCache') }}
         <a class="font-medium text-teal-800 underline underline-offset-4 dark:text-teal-300" href="/privacy-proof">{{ t('privacyCenter.noticeMore') }}</a>

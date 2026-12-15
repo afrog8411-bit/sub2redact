@@ -3,7 +3,6 @@
     <p v-if="!session" role="alert" class="card p-5">{{ t('privacyCenter.sessionChanged') }}</p>
     <div v-else class="flex min-w-0 flex-col gap-5 text-gray-900 dark:text-dark-100">
       <PrivacyNotice />
-      <p class="text-sm leading-relaxed text-gray-600 dark:text-dark-300">{{ t('privacyCenter.mediaScope') }}</p>
       <section class="card p-5">
         <header class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="font-semibold">{{ t('privacyCenter.period') }}</h2>

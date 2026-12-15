@@ -47,7 +47,7 @@ func TestGeminiClosedEnvelope(t *testing.T) {
 	e := NewEngine(nil)
 	for _, part := range []string{
 		`{"fileData":{"fileUri":"https://example.org/a"}}`,
-		`{"inlineData":{"mimeType":"image/png","data":"AAAA"}}`,
+		`{"inlineData":{"mimeType":"image/png","data":"????"}}`,
 		`{"text":"ok","thoughtSignature":"opaque"}`,
 		`{"text":"ok","text":"bad"}`,
 		`{"text":"ok","functionCall":{"name":"x"}}`,
@@ -76,12 +76,13 @@ func TestGeminiInlineMedia(t *testing.T) {
 	parts := gjson.GetBytes(x.Body, "contents.0.parts")
 	decoded, err := base64.StdEncoding.DecodeString(parts.Get("0.inlineData.data").Str)
 	require.NoError(t, err)
-	require.NotContains(t, string(decoded), "trailing-data")
+	require.Equal(t, img, parts.Get("0.inlineData.data").Str)
 	_, err = png.Decode(bytes.NewReader(decoded))
 	require.NoError(t, err)
 	text, err := base64.StdEncoding.DecodeString(parts.Get("1.inlineData.data").Str)
 	require.NoError(t, err)
-	require.NotContains(t, string(text), "@")
+	require.Equal(t, "mail@example.com", string(text))
+	require.False(t, x.Active())
 	require.Equal(t, "mail@example.com", x.Restore(string(text)))
 }
 func TestGeminiEnhancedAndScoped(t *testing.T) {

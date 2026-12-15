@@ -10,7 +10,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/textproto"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,8 +59,11 @@ func TestPrepareImageReject(t *testing.T) {
 		{"image_generation", `{"prompt":"draw","n":"1"}`, ErrUnsupported},
 		{"image_generation", `{"prompt":"draw","stream":"true"}`, ErrUnsupported},
 		{"image_edit", `{"prompt":"draw"}`, ErrUnsupported},
-		{"image_edit", `{"prompt":"draw","image":"https://example.com/x.png"}`, ErrUnsupported},
-		{"image_edit", `{"prompt":"draw","images":[{"image_url":"https://example.com/x.png"}]}`, ErrUnsupported},
+		{"image_edit", `{"prompt":"draw","image":"data:image/png;base64,!!!!"}`, ErrUnsupported},
+		{"image_edit", `{"prompt":"draw","image":"https://127.0.0.1/test.png"}`, ErrUnsupported},
+		{"image_edit", `{"prompt":"draw","image":{"url":"https://example.com/x.png","extra":"private"}}`, ErrUnsupported},
+		{"image_edit", `{"prompt":"draw","image":"http://example.com/x.png"}`, ErrUnsupported},
+		{"image_edit", `{"prompt":"draw","images":[{"image_url":"https://user:pass@example.com/x.png"}]}`, ErrUnsupported},
 		{"image_edit", `{"prompt":"draw","images":[{"file_id":"secret"}]}`, ErrUnsupported},
 	} {
 		data, ct, x, err := e.PrepareImageContext(context.Background(), []byte(tc.body), "application/json", tc.protocol, 1, 2, "standard", 0)
@@ -76,13 +78,20 @@ func TestPrepareImageEdit(t *testing.T) {
 	var img bytes.Buffer
 	require.NoError(t, png.Encode(&img, image.NewNRGBA(image.Rect(0, 0, 8, 8))))
 	e := NewEngine(nil)
+	img.WriteString("trailing metadata")
 	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.Bytes())
-	for _, suffix := range []string{`"image":"` + url + `","mask":{"image_url":"` + url + `"}`, `"images":[{"image_url":"` + url + `"}],"mask":"` + url + `"`} {
-		b, _, x, err := e.PrepareImageContext(context.Background(), []byte(`{"prompt":"draw",`+suffix+`}`), "application/json", "image_edit", 1, 2, "standard", 0)
+	for _, suffix := range []string{
+		`"image":"` + url + `","mask":{"image_url":"` + url + `"}`,
+		`"images":[{"image_url":"` + url + `"}],"mask":"` + url + `"`,
+		`"image":"https://example.invalid/x.png?x=1&y=2"`,
+		`"image":[{"url":"https://example.invalid/x.webp"}],"markup":"https://example.invalid/y.jpg"`,
+	} {
+		b, _, x, err := e.PrepareImageContext(context.Background(), []byte(`{"prompt":"draw for me@example.com",`+suffix+`}`), "application/json", "image_edit", 1, 2, "standard", 0)
 		require.NoError(t, err)
-		for _, path := range []string{"images.0.image_url", "mask.image_url"} {
-			require.True(t, strings.HasPrefix(gjson.GetBytes(b, path).Str, "data:image/png;base64,"))
-		}
+		masked := gjson.GetBytes(b, "prompt")
+		require.NotContains(t, masked.Str, "me@example.com")
+		require.Equal(t, "draw for me@example.com", x.Restore(masked.Str))
+		require.JSONEq(t, `{"prompt":`+masked.Raw+`,`+suffix+`}`, string(b))
 		x.Close()
 	}
 	var buf bytes.Buffer
@@ -93,7 +102,7 @@ func TestPrepareImageEdit(t *testing.T) {
 	require.NoError(t, w.WriteField("user", "private-user"))
 	for _, name := range []string{"image[]", "image[]", "mask"} {
 		part, err := w.CreatePart(textproto.MIMEHeader{
-			"Content-Disposition": {`form-data; name="` + name + `"; filename="private-file.jpg"`},
+			"Content-Disposition": {`form-data; name="` + name + `"; filename="private-参考图.jpg"`},
 			"X-Metadata":          {"private-header"},
 			"Content-Type":        {"image/jpeg"},
 		})
@@ -106,7 +115,8 @@ func TestPrepareImageEdit(t *testing.T) {
 	require.NoError(t, err)
 	defer x.Close()
 	require.NotContains(t, ct, "private")
-	require.NotContains(t, string(b), "private")
+	require.NotContains(t, string(b), "private-header")
+	require.NotContains(t, string(b), "private-user")
 	require.NotContains(t, string(b), "me@example.com")
 	_, params, err := mime.ParseMediaType(ct)
 	require.NoError(t, err)
@@ -120,9 +130,11 @@ func TestPrepareImageEdit(t *testing.T) {
 		require.NoError(t, err)
 		counts[part.FormName()]++
 		if part.FileName() != "" {
-			require.Equal(t, "image/png", part.Header.Get("Content-Type"))
-			_, err = png.Decode(part)
+			require.Equal(t, "private-参考图.jpg", part.FileName())
+			require.Equal(t, "image/jpeg", part.Header.Get("Content-Type"))
+			data, err := io.ReadAll(part)
 			require.NoError(t, err)
+			require.Equal(t, img.Bytes(), data)
 		}
 	}
 	require.Equal(t, map[string]int{"image[]": 2, "mask": 1, "prompt": 1, "n": 1}, counts)

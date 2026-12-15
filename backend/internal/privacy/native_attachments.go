@@ -2,15 +2,13 @@ package privacy
 
 import (
 	"encoding/base64"
-	"net/http"
+	"mime"
+	"net"
+	"net/url"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 )
-
-const maxTextAttachmentBytes = 256 << 10
 
 func (n *nativeRequest) addAttachment(size int) error {
 	if size <= 0 || n.attachments >= 16 || size > MaxMediaBytes-n.attachmentBytes {
@@ -72,128 +70,103 @@ func attachmentKind(item, typ string) string {
 	return ""
 }
 
-func decodeAttachment(s string, limit int) ([]byte, error) {
-	if len(s) > base64.StdEncoding.EncodedLen(limit) || strings.ContainsAny(s, "\r\n") {
-		return nil, ErrUnsupported
+// Attachments are opaque to the text scanner. Validate only the envelope,
+// never fetch references, and preserve all bytes including embedded metadata.
+func attachmentHTTPS(s string) bool {
+	if len(s) > 16384 || strings.ContainsAny(s, "\\\r\n\x00") {
+		return false
 	}
-	b, err := base64.StdEncoding.Strict().DecodeString(s)
-	if err != nil || len(b) == 0 || len(b) > limit {
-		return nil, ErrUnsupported
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
+		return false
 	}
-	return b, nil
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.Contains(host, "%") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsGlobalUnicast() && !ip.IsPrivate()
+	}
+	return strings.Contains(host, ".")
 }
 
-func sanitizedImageMIME(mime string) string {
-	if mime == "image/webp" {
-		return "image/png"
+func attachmentBase64(s string) bool {
+	if len(s) == 0 || len(s)%4 != 0 {
+		return false
 	}
-	return mime
+	// Check padding and alphabet without allocating a decoded file.
+	for i := 0; i < len(s)-4; i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+			return false
+		}
+	}
+	tail := s[len(s)-4:]
+	if strings.ContainsAny(tail, "\r\n") {
+		return false
+	}
+	_, err := base64.StdEncoding.Strict().DecodeString(tail)
+	return err == nil
 }
 
-// Only the file structure and metadata are sanitized. Pixels remain visible.
-func (n *nativeRequest) inlineImage(mime, s string) (protocolLiteral, error) {
-	if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
-		return "", ErrUnsupported
-	}
+func validMediaType(s string) bool {
+	t, _, err := mime.ParseMediaType(s)
+	return err == nil && strings.Contains(t, "/") && len(s) <= 256 && !strings.ContainsAny(s, "\r\n")
+}
+func (n *nativeRequest) opaqueFile(s string) (protocolLiteral, error) {
 	if err := n.addAttachment(len(s)); err != nil {
 		return "", err
 	}
-	b, err := decodeAttachment(s, MaxImageBytes)
-	if err != nil {
-		return "", err
-	}
-	if http.DetectContentType(b) != mime {
-		return "", ErrUnsupported
-	}
-	clean, actual, err := SanitizeImage(b)
-	if err != nil {
-		return "", err
-	}
-	n.imageOutputBytes += base64.StdEncoding.EncodedLen(len(clean))
-	if actual != sanitizedImageMIME(mime) || n.imageOutputBytes > MaxMediaBytes {
-		return "", ErrUnsupported
-	}
-	return protocolLiteral(base64.StdEncoding.EncodeToString(clean)), nil
-}
-
-type encodedTextAttachment struct{ prefix, text string }
-
-func (a encodedTextAttachment) mask(r *nativeMatcher) (string, error) {
-	masked, err := r.mask(a.text, false)
-	if err != nil {
-		return "", err
-	}
-	return a.prefix + base64.StdEncoding.EncodeToString([]byte(masked)), nil
-}
-
-func (n *nativeRequest) attachmentText(s string) (string, error) {
-	if len(s) == 0 || len(s) > maxTextAttachmentBytes || !utf8.ValidString(s) || strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\r' && c != '\t' }) >= 0 {
-		return "", ErrUnsupported
-	}
-	return n.scan(s)
-}
-func (n *nativeRequest) inlineText(s string) (encodedTextAttachment, error) {
-	if err := n.addAttachment(len(s)); err != nil {
-		return encodedTextAttachment{}, err
-	}
-	b, err := decodeAttachment(s, maxTextAttachmentBytes)
-	if err != nil {
-		return encodedTextAttachment{}, err
-	}
-	text, err := n.attachmentText(string(b))
-	return encodedTextAttachment{text: text}, err
+	return protocolLiteral(s), nil
 }
 
 func (n *nativeRequest) readAttachment(kind string, v gjson.Result) (any, error) {
+	s := v.Str
 	switch kind {
 	case "attachmentName":
-		if len(v.Str) <= 4 || len(v.Str) > 255 || strings.ContainsAny(v.Str, "/\\:") || !strings.HasSuffix(strings.ToLower(v.Str), ".txt") {
+		if s == "" || len(s) > 255 || strings.ContainsAny(s, "\r\n\x00") {
 			return nil, ErrUnsupported
 		}
-		return n.attachmentText(v.Str)
-	case "imageDataURL":
-		header, data, ok := strings.Cut(v.Str, ";base64,")
-		mime, valid := strings.CutPrefix(header, "data:")
-		if !ok || !valid {
+		return protocolLiteral(s), nil
+	case "fileURL":
+		if !attachmentHTTPS(s) {
 			return nil, ErrUnsupported
 		}
-		clean, err := n.inlineImage(mime, data)
-		if err != nil {
-			return nil, err
+		return n.opaqueFile(s)
+	case "imageDataURL", "fileData":
+		if kind == "imageDataURL" && attachmentHTTPS(s) {
+			return n.opaqueFile(s)
 		}
-		return protocolLiteral("data:"+sanitizedImageMIME(mime)+";base64,") + clean, nil
-	case "textDataURL":
-		const prefix = "data:text/plain;base64,"
-		data, hasPrefix := strings.CutPrefix(v.Str, prefix)
-		a, err := n.inlineText(data)
-		if hasPrefix {
-			a.prefix = prefix
+		data := s
+		if strings.HasPrefix(s, "data:") {
+			media, payload, ok := strings.Cut(s[5:], ";base64,")
+			if !ok || !validMediaType(media) || (kind == "imageDataURL" && !strings.HasPrefix(media, "image/")) {
+				return nil, ErrUnsupported
+			}
+			data = payload
+		} else if kind == "imageDataURL" {
+			return nil, ErrUnsupported
 		}
-		return a, err
+		if !attachmentBase64(data) {
+			return nil, ErrUnsupported
+		}
+		return n.opaqueFile(s)
 	}
 	m, err := object(v)
-	if err != nil || len(m) != 3 || m["data"].Type != gjson.String {
-		return nil, ErrUnsupported
-	}
-	n.nodes += 3
-	if n.nodes > maxNativeNodes {
-		return nil, ErrUnsupported
-	}
-	typ, mime, data := m["type"].Str, m["media_type"].Str, m["data"].Str
-	var cleaned any
-	switch {
-	case kind == "imageSource" && typ == "base64":
-		cleaned, err = n.inlineImage(mime, data)
-		mime = sanitizedImageMIME(mime)
-	case kind == "documentSource" && mime == "text/plain" && typ == "text":
-		if err = n.addAttachment(len(data)); err == nil {
-			cleaned, err = n.attachmentText(data)
-		}
-	default:
-		return nil, ErrUnsupported
-	}
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"type": protocolLiteral(typ), "media_type": protocolLiteral(mime), "data": cleaned}, nil
+	if len(m) == 2 && m["type"].Str == "url" && attachmentHTTPS(m["url"].Str) {
+		ref, err := n.opaqueFile(m["url"].Str)
+		return map[string]any{"type": protocolLiteral("url"), "url": ref}, err
+	}
+	typ, media, data := m["type"].Str, m["media_type"].Str, m["data"].Str
+	if len(m) != 3 || !validMediaType(media) || (kind == "imageSource" && !strings.HasPrefix(media, "image/")) {
+		return nil, ErrUnsupported
+	}
+	if !(typ == "base64" && attachmentBase64(data) || kind == "documentSource" && typ == "text" && media == "text/plain") {
+		return nil, ErrUnsupported
+	}
+	file, err := n.opaqueFile(data)
+	return map[string]any{"type": protocolLiteral(typ), "media_type": protocolLiteral(media), "data": file}, err
 }

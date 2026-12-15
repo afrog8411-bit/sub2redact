@@ -1,16 +1,13 @@
-# RC13 图片和附件使用范围
+# RC14 文本脱敏与附件转发
 
-RC13 是隔离环境验证的候选版本。部署后服务端会先收到客户端发来的原始内容。文本识别可能漏检或误判。图像只清理上传文件元数据，**画面中的文字、人脸和其他可见信息均会发给上游**，没有 OCR 或像素遮挡。生成结果的图片也不做像素处理。需要像素隐私时请在本地裁剪或遮挡后再上传。
+本站对已支持的消息正文和图片提示词做文本脱敏。混合消息里的图片和附件独立转发，**文件字节、文件名、图片元数据、画面信息和文本文件内容可能原样到达模型供应商**。不执行 OCR、图像转码、文件内容扫描或附件内部凭据拦截。链接及其查询参数也可能对供应商可见。识别可能漏检或误判。
 
-| 入口 | 已适配范围 | 限制 |
-| --- | --- | --- |
-| `/v1/images/generations`、`/images/generations` | GPT Image 标准参数，支持 JSON 和表单，扫描提示词 | 只恢复可见的 revised_prompt，不把原文写入生成图像或工具参数 |
-| `/v1/images/edits`、`/images/edits` | multipart 文件、JSON 内联图片、mask 和 markup，重建上传文件名 | 不接受远程链接、异步任务、批量任务或未适配的模型和参数 |
-| Chat、Responses、Messages | 用户消息内联静态图，Chat 和 Responses 的 UTF-8 .txt、Messages 的 text/plain 文档 | 纯文本单文件 256 KiB，至多 16 个附件，不接受外部文件 ID、远程下载、PDF、压缩包 |
-| Gemini 原生及 antigravity 别名 | generateContent、streamGenerateContent、countTokens，支持标准多轮、系统指令、部分工具和内联图片及文本 | 拒绝远程 fileData、cachedContent 及不透明 thoughtSignature 等字段。带签名的工具历史可能无法续接 |
+| 入口 | 处理范围 |
+| --- | --- |
+| Images 同步生成与编辑 | 扫描 prompt，恢复可见的 revised_prompt。编辑支持 multipart 文件、JSON 图片字段、mask、markup。重建 multipart 边界和必要的表单头，保留文件内容。 |
+| Chat、Responses、Messages | 支持用户消息的图片和文件块，含 Base64、内联 PDF、文本文件、受支持的 HTTPS 链接及 Messages 文本型文档。文件内容不参与匹配或还原。 |
+| Gemini | generateContent、streamGenerateContent、countTokens 支持 inlineData 和带 MIME 类型的 HTTPS fileData。文本 parts 独立检查。 |
 
-- 文件支持 PNG、JPEG、WebP。单图不超过 16 MiB，宽高各不超过 8192，面积不超过 16,777,216 像素。并行解码最多两份，过载时拒绝。重新编码可能影响 JPEG 画质、EXIF 方向和颜色。WebP 会转成 PNG。
-- 带附件的已知长度未压缩请求及图片接口最多 32 MiB，仍受外层网关、内存预算及上游限制。Chat、Messages、Responses 和 Gemini 未知长度或压缩请求保留 2 MiB 上限。纯文本部分不超过 2 MiB。增强检测仍受原文本预算限制。图片及 Gemini 响应单帧最多 64 MiB。对未适配的请求返回错误，禁止改用原文自动重试。
-- 迁移 256 扩展每日统计约束。保持原有按用户和密钥选择保护策略的逻辑。原版部署如需使用指定图片账号，须先核实分组配置，迁移不自动选账号。
-- [隔离测试](rc13-media.json)使用合成邮箱、PNG、临时 PostgreSQL 16 和 Redis 8，模拟上游只在本机回显。测试从上游 v0.2.29 进入候选版，两边各完成一次图片生成、一次表单编辑和一次 Gemini 普通请求。候选版两次图片请求都由组内指定的专用图片账号结算。额外测试凭据拦截和远程资源拒绝。未测试付费模型出图质量、线上自定义构建、真实客户端全量参数、真实缓存命中或线上并发。
-- 复测环境同[升级手册](handoff.md)。在仓库根目录执行 `python3 -B tools/privacy-proof/media_smoke.py 原版Linux程序 RC13Linux程序`。固定版本和迁移文件须匹配，脚本自行创建并清理临时环境。
+- 附件仍要符合接口结构、大小和授权要求，具体媒体支持取决于上游。未开放共享账号下的任意文件 ID、隐式会话、异步图片任务及不透明的思维签名。隐私模块不主动下载远程文件。
+- 沿用 RC13 请求体预算。已知长度未压缩的媒体请求及图片接口最多 32 MiB，图片编辑单图最多 16 MiB。其他接口未知长度或压缩请求仍限制为 2 MiB。还受网关总预算和供应商限制。
+- [原版与 RC14 对照](rc14-media.json)覆盖图片生成、同组专用账号编辑和 Gemini 请求，检查合成邮箱在提示词被替换，同一邮箱在 PNG 元数据、上传文件名和文本附件里保留。检查回复还原、凭据与非法引用阻断、用量对账。使用隔离数据库和回环模拟上游，未测试真实供应商或线上流量。复测环境同[切换手册](handoff.md)，运行 `python3 -B tools/privacy-proof/media_smoke.py 原版Linux程序 RC14Linux程序`。

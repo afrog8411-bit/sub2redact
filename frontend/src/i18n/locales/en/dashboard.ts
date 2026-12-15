@@ -337,7 +337,7 @@ export default {
   // Usage
   privacyCenter: {
     noticeTitle: 'Before you send',
-    noticeRisk: 'We redact supported text by default. Detection and blocking are not 100% reliable. Missed details may reach the model provider.',
+    noticeRisk: 'By default, we redact only message text and image prompts. Detection and blocking are not 100% reliable. Missed details may reach the model provider.',
     noticeCache: 'Redaction may reduce prompt cache hits and change token usage and costs.',
     noticeMore: 'Protection limits and local redaction',
     title: 'Privacy Center',
@@ -351,7 +351,7 @@ export default {
     protocols: 'Protocol',
     empty: 'No checks recorded in the last 7 days.',
     unavailable: 'Could not load redaction statistics. Try refreshing later.',
-    mediaScope: 'Inline images and plain text attachments are supported. The server redacts prompts on supported image endpoints and text in plain text attachments. It strips image metadata, but the model provider can still see the pixels, including any text in the image. We do not run OCR. Unsupported requests are rejected.',
+    mediaScope: 'We still redact the message text when you attach images or files. Images and attachments go to the model provider unchanged, including text in images, text file contents, filenames and metadata.',
     scope: 'These figures cover recorded checks for your account. They cannot confirm that every endpoint has redaction enabled.',
     proof: 'View privacy proof',
     policies: 'Redaction by API key',

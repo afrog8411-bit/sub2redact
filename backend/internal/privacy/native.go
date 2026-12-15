@@ -19,9 +19,9 @@ var nativeShapes = map[string]nativeFields{
 	"chatImage":         {"type": "=image_url", "image_url": "imageURL"},
 	"imageURL":          {"url": "imageDataURL", "detail": "=auto low high"},
 	"chatFile":          {"type": "=file", "file": "fileContent"},
-	"fileContent":       {"filename": "attachmentName", "file_data": "textDataURL"},
+	"fileContent":       {"filename": "attachmentName", "file_data": "fileData"},
 	"responseImage":     {"type": "=input_image", "image_url": "imageDataURL", "detail": "=auto low high original"},
-	"responseFile":      {"type": "=input_file", "filename": "attachmentName", "file_data": "textDataURL"},
+	"responseFile":      {"type": "=input_file", "filename": "attachmentName", "file_data": "fileData", "file_url": "fileURL"},
 	"messageImage":      {"type": "=image", "source": "imageSource", "cache_control": "cache"},
 	"messageDocument":   {"type": "=document", "source": "documentSource", "cache_control": "cache", "title": "text", "context": "text"},
 	"namespace":         {"type": "=namespace", "name": "id", "description": "text", "tools": "[]function"},
@@ -74,7 +74,7 @@ var nativeShapes = map[string]nativeFields{
 var nativeRequired = map[string][]string{
 	"input_tokens": {"model", "input"},
 	"chatImage":    {"type", "image_url"}, "imageURL": {"url"}, "chatFile": {"type", "file"}, "fileContent": {"filename", "file_data"},
-	"responseImage": {"type", "image_url"}, "responseFile": {"type", "filename", "file_data"},
+	"responseImage": {"type", "image_url"}, "responseFile": {"type"},
 	"messageImage": {"type", "source"}, "messageDocument": {"type", "source"},
 	"namespace": {"type", "name", "tools"}, "contextManagement": {"edits"}, "clearThinking": {"type", "keep"},
 	"chat": {"model", "messages"}, "chatMessage": {"role", "content"}, "chatAssistant": {"role", "tool_calls"}, "chatResult": {"role", "tool_call_id", "content"},
@@ -92,14 +92,13 @@ var nativeRequired = map[string][]string{
 
 type nativeRequest struct {
 	*scanner
-	nodes            int
-	attachments      int
-	attachmentBytes  int
-	imageOutputBytes int
-	fixed            []string
-	arguments        bool
-	replay           []string
-	schema           *schemaLimits
+	nodes           int
+	attachments     int
+	attachmentBytes int
+	fixed           []string
+	arguments       bool
+	replay          []string
+	schema          *schemaLimits
 }
 
 // The larger envelope budget only applies to validated attachments. Reject a
@@ -215,7 +214,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 		return n.readSchema(kind, v, depth)
 	}
 	switch kind {
-	case "imageDataURL", "textDataURL", "imageSource", "documentSource", "attachmentName":
+	case "imageDataURL", "fileData", "fileURL", "imageSource", "documentSource", "attachmentName":
 		return n.readAttachment(kind, v)
 	case "gemini":
 		return n.readGemini(v, depth)
@@ -367,6 +366,9 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 			return nil, ErrUnsupported
 		}
 	}
+	if kind == "responseFile" && m["file_data"].Exists() == m["file_url"].Exists() {
+		return nil, ErrUnsupported
+	}
 	for _, k := range nativeRequired[kind] {
 		if !m[k].Exists() {
 			return nil, ErrUnsupported
@@ -504,8 +506,6 @@ func maskNative(v any, r *nativeMatcher) (any, error) {
 	switch x := v.(type) {
 	case string:
 		return r.mask(x, false)
-	case encodedTextAttachment:
-		return x.mask(r)
 	case preservedMarker:
 		if strings.HasPrefix(string(x), "[[SR:") {
 			current, ok := r.legacy[string(x)]
