@@ -25,3 +25,11 @@ func TestPrivacyCannotBeDisabled(t *testing.T) {
 	_, err := Load()
 	require.ErrorContains(t, err, "chat_privacy_pilot")
 }
+
+func TestPrivacyOverridesLegacyBodyLogging(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_LOG_UPSTREAM_ERROR_BODY", "true")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.False(t, cfg.Gateway.LogUpstreamErrorBody)
+}

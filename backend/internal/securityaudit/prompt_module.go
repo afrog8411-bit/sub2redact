@@ -3,10 +3,11 @@ package securityaudit
 import "github.com/google/wire"
 
 var ProviderSet = wire.NewSet(
-	NewPostgreSQLRepository,
+	ProvideAuditProtection,
+	ProvideAuditRepository,
 	wire.Bind(new(JobRepository), new(*PostgreSQLRepository)),
 	wire.Bind(new(EventRepository), new(*PostgreSQLRepository)),
-	NewRedisPayloadStore,
+	ProvideAuditPayloadStore,
 	wire.Bind(new(PayloadStore), new(*RedisPayloadStore)),
 	NewOpenAICompatibleScanner,
 	wire.Bind(new(PromptScanner), new(*OpenAICompatibleScanner)),

@@ -78,8 +78,9 @@ type JobRepository interface {
 }
 
 type PostgreSQLRepository struct {
-	db    *sql.DB
-	clock Clock
+	protection *AuditProtection
+	db         *sql.DB
+	clock      Clock
 }
 
 func NewPostgreSQLRepository(db *sql.DB) *PostgreSQLRepository {
@@ -114,7 +115,7 @@ func (r *PostgreSQLRepository) CreateStagingWithCapacity(ctx context.Context, sn
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
-	job, err := insertJob(ctx, tx, snapshot.Redacted(), ModeAsync, configVersion, "staging", maxAttempts)
+	job, err := insertJob(ctx, tx, r.storageSnapshot(snapshot, true), ModeAsync, configVersion, "staging", maxAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +188,7 @@ func (r *PostgreSQLRepository) Complete(ctx context.Context, job *Job, result *N
 	}
 	var event *Event
 	if shouldStorePromptAuditEvent(result.Decision, storePassEvents) {
-		event, err = insertEvent(ctx, tx, job.ID, job.Snapshot.Redacted(), job.ConfigVersion, result)
+		event, err = insertEvent(ctx, tx, job.ID, r.storageSnapshot(job.Snapshot, false), job.ConfigVersion, r.storageResult(result))
 		if err != nil {
 			return nil, err
 		}
@@ -287,13 +288,14 @@ func (r *PostgreSQLRepository) RecordBlocking(ctx context.Context, snapshot Prom
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := insertJob(ctx, tx, snapshot.Redacted(), ModeBlocking, configVersion, "done", 1)
+	snapshot = r.storageSnapshot(snapshot, true)
+	job, err := insertJob(ctx, tx, snapshot, ModeBlocking, configVersion, "done", 1)
 	if err != nil {
 		return nil, err
 	}
 	var event *Event
 	if shouldStorePromptAuditEvent(result.Decision, storePassEvents) {
-		event, err = insertEvent(ctx, tx, job.ID, snapshot.Redacted(), configVersion, result)
+		event, err = insertEvent(ctx, tx, job.ID, snapshot, configVersion, r.storageResult(result))
 		if err != nil {
 			return nil, err
 		}

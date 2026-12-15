@@ -2122,6 +2122,9 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		cfg.JWT.Secret = strings.Repeat("0", 32)
 	}
 
+	// An upstream error may echo protected inputs. A legacy deployment
+	// setting must not opt the gateway back into collecting response bodies.
+	cfg.Gateway.LogUpstreamErrorBody = false
 	if !cfg.Gateway.ChatPrivacyPilot {
 		return nil, fmt.Errorf("gateway.chat_privacy_pilot must be enabled in Sub2Redact")
 	}
@@ -2567,7 +2570,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
-	viper.SetDefault("gateway.log_upstream_error_body", true)
+	viper.SetDefault("gateway.log_upstream_error_body", false)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
 	viper.SetDefault("gateway.retry_after_max_seconds", 300)
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)

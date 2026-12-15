@@ -10,7 +10,7 @@ const (
 	SettingKeyRiskControl       = "risk_control_enabled"
 
 	ConfigInvalidationChannel = "sub2api:prompt_guard:config:invalidate"
-	PayloadKeyPrefix          = "sub2api:prompt_audit:payload:"
+	PayloadKeyPrefix          = "sub2redact:prompt_audit:encrypted:v1:"
 
 	ErrorCodeBlocked               = "prompt_guard_blocked"
 	ErrorCodeUnavailable           = "prompt_guard_unavailable"
