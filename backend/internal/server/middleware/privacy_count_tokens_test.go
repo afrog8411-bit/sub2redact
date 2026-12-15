@@ -21,7 +21,7 @@ func TestPrivacyCountTokensResponse(t *testing.T) {
 			payload, err := io.ReadAll(c.Request.Body)
 			require.NoError(t, err)
 			token := gjson.GetBytes(payload, "messages.0.content").Str
-			require.Contains(t, token, "[[SR:")
+			require.Regexp(t, emailMarkerPattern, token)
 			if compressed {
 				c.Header("Content-Encoding", "gzip")
 			}
@@ -39,7 +39,7 @@ func TestPrivacyCountTokensResponse(t *testing.T) {
 			require.Empty(t, out.Body.String())
 		} else {
 			require.Equal(t, http.StatusOK, out.Code)
-			require.Contains(t, out.Body.String(), "[[SR:")
+			require.Regexp(t, emailMarkerPattern, out.Body.String())
 		}
 	}
 }

@@ -54,7 +54,7 @@ type countTokensStats struct{}
 
 func (countTokensStats) Match(value driver.Value) bool {
 	data, ok := value.(string)
-	if !ok || strings.Contains(data, "outlook.com") || strings.Contains(data, "[[SR:") {
+	if !ok || strings.Contains(data, "outlook.com") || strings.Contains(data, "[[SR:") || privacyMarker.MatchString(data) {
 		return false
 	}
 	rows := gjson.Parse(data).Array()
@@ -187,7 +187,7 @@ func testPrivacyCountTokensProvider(t *testing.T, platform string) {
 			doc.Get("model").Str != "claude-sonnet-4-5" || doc.Get("messages.1.content.0.id").Str != "toolu_x" {
 			t.Error("unexpected Anthropic count_tokens request")
 		}
-		if !strings.HasPrefix(marker, "[[SR:") || doc.Get("max_tokens").Exists() || doc.Get("metadata").Exists() {
+		if !exactEmailMarker.MatchString(marker) || doc.Get("max_tokens").Exists() || doc.Get("metadata").Exists() {
 			t.Error("missing marker or unexpected protocol fields")
 		}
 		for _, field := range fields {

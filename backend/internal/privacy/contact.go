@@ -111,7 +111,7 @@ func (p *scanner) contacts(s string) error {
 				return ErrBlocked
 			}
 			a, b := indices.next(m[0]), indices.next(m[1])
-			if err := p.remember(s[a:b]); err != nil {
+			if err := p.rememberKind("EMAIL", s[a:b]); err != nil {
 				return err
 			}
 		}
@@ -120,7 +120,7 @@ func (p *scanner) contacts(s string) error {
 		return nil
 	}
 	for _, m := range phoneRanges(s) {
-		if err := p.remember(s[m[0]:m[1]]); err != nil {
+		if err := p.rememberKind("PHONE", s[m[0]:m[1]]); err != nil {
 			return err
 		}
 	}
@@ -131,7 +131,7 @@ func (p *scanner) contacts(s string) error {
 		if nonPersonalPhrase(s, start, end) {
 			return nil
 		}
-		return p.remember(s[start:end])
+		return p.rememberKind("PERSON", s[start:end])
 	}); err != nil {
 		return err
 	}

@@ -886,7 +886,13 @@ var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 // value sent as written (Warn) is named by it in the record of what was
 // found, and a preview names each value by it.
 func tag(kind, v string) string {
-	h := hmac.New(sha256.New, key())
+	return ScopedTag(key(), kind, v)
+}
+
+// ScopedTag is Magpie's tag function with the caller's scope key. It does
+// not register plaintext in the process-wide placeholder map.
+func ScopedTag(scope []byte, kind, v string) string {
+	h := hmac.New(sha256.New, scope)
 	h.Write([]byte(kind + "\x00" + v))
 	return "{{" + kind + "_" + strings.ToLower(b32.EncodeToString(h.Sum(nil))[:8]) + "}}"
 }

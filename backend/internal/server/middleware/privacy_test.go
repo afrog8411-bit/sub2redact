@@ -14,6 +14,8 @@ import (
 	"testing"
 )
 
+const emailMarkerPattern = `\{\{EMAIL_[a-z2-7]{8}\}\}`
+
 func TestPrivacyChatIngress(t *testing.T) {
 	const email = "probe@outlook.com"
 	for _, path := range []string{"/v1/chat/completions", "/chat/completions"} {
@@ -33,7 +35,7 @@ func TestPrivacyChatIngress(t *testing.T) {
 				require.NoError(t, e)
 				require.Equal(t, b, again)
 				s := gjson.GetBytes(b, "messages.0.content").String()
-				require.Contains(t, s, "[[SR:")
+				require.Regexp(t, emailMarkerPattern, s)
 				if stream {
 					c.Header("Content-Type", "text/event-stream")
 					c.Writer.WriteString(`data: {"choices":[{"index":0,"delta":{"content":"` + s + `"}}]}` + "\n\ndata: [DONE]\n\n")

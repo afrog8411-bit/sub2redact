@@ -52,7 +52,7 @@ func blindSample(kind, family string, i int) (text, gold string) {
 	return fmt.Sprintf(family, gold), gold
 }
 
-var blindMarker = regexp.MustCompile(`\[\[SR:[a-f0-9]{32}\]\]`)
+var blindMarker = regexp.MustCompile(`\{\{(?:EMAIL|PHONE|PERSON|ADDRESS|TERM)_[a-z2-7]{8}\}\}`)
 
 type blindStats struct {
 	tp, fp, fn, correct, blocked, errors, changed, raw int

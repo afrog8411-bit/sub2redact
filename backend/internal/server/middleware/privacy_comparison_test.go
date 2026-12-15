@@ -31,7 +31,7 @@ const (
 	m0Email = "stack-smoke-91f234bd@outlook.com"
 )
 
-var m0Marker = regexp.MustCompile(`\[\[SR:[0-9a-f]{32}\]\]`)
+var m0Marker = regexp.MustCompile(`\{\{(EMAIL|PHONE|PERSON|ADDRESS|TERM)_[a-z2-7]{8}\}\}`)
 
 type m0Case struct {
 	user int64

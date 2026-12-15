@@ -58,7 +58,7 @@ class GoalFixture:
         body = json.loads(raw)
         items = body['input']
         users = [x for x in items if x.get('role') == 'user']
-        tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(users))
+        tokens = re.findall(r'\{\{EMAIL_[a-z2-7]{8}\}\}', json.dumps(users))
         if (not tokens or self.complete or
                 'probe@outlook.com' in json.dumps(body) + str(handler.headers)):
             return handler.send_error(422)

@@ -46,7 +46,7 @@ type inputTokensStats struct{}
 
 func (inputTokensStats) Match(value driver.Value) bool {
 	data, ok := value.(string)
-	if !ok || strings.Contains(data, "outlook.com") || strings.Contains(data, "[[SR:") {
+	if !ok || strings.Contains(data, "outlook.com") || strings.Contains(data, "[[SR:") || privacyMarker.MatchString(data) {
 		return false
 	}
 	rows := gjson.Parse(data).Array()
@@ -130,7 +130,7 @@ func testPrivacyInputTokens(t *testing.T, mode string) {
 		}
 		doc := gjson.ParseBytes(data)
 		marker := doc.Get("instructions").Str
-		if !strings.HasPrefix(marker, "[[SR:") || doc.Get("model").Str != "gpt-4.1" || len(doc.Map()) != 5 ||
+		if !exactEmailMarker.MatchString(marker) || doc.Get("model").Str != "gpt-4.1" || len(doc.Map()) != 5 ||
 			doc.Get("input.2.call_id").Str != "call_x" || doc.Get("input.3.call_id").Str != "call_x" ||
 			gjson.Get(doc.Get("input.2.arguments").Str, "query").Str != marker || doc.Get("tool_choice.name").Str != "find" {
 			t.Error("incorrect field selection, tool linkage, or masking")

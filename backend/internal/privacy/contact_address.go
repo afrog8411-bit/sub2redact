@@ -49,7 +49,7 @@ func (p *scanner) labeledAddresses(s string) error {
 		if i == 2048 {
 			return ErrBlocked
 		}
-		if err := p.remember(streetValue(m)); err != nil {
+		if err := p.rememberKind("ADDRESS", streetValue(m)); err != nil {
 			return err
 		}
 	}

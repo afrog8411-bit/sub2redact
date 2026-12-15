@@ -14,7 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const replyTag = "[[SR:0123456789abcdef0123456789abcdef]]"
+const replyTag = "{{ADDRESS_abcde237}}"
 const replyValue = "雪\"\\\n人"
 
 func replyWriter(media string) (*Writer, *httptest.ResponseRecorder) {
@@ -101,7 +101,7 @@ func TestPrivacyReplyPassthrough(t *testing.T) {
 func TestPrivacyReplyDanglingBracket(t *testing.T) {
 	for _, end := range []string{"", "data: [DONE]\n\n", "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"} {
 		w, r := replyWriter("text/event-stream")
-		_, err := w.WriteString("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"items[\"}}]}\n\n" + end)
+		_, err := w.WriteString("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"items{\"}}]}\n\n" + end)
 		require.NoError(t, err)
 		require.NoError(t, w.Finish())
 		var joined string
@@ -111,13 +111,13 @@ func TestPrivacyReplyDanglingBracket(t *testing.T) {
 			}
 			joined += gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.content").String()
 		}
-		require.Equal(t, "items[", joined)
+		require.Equal(t, "items{", joined)
 	}
 }
 
 func TestPrivacyReplyBracketBeforeToken(t *testing.T) {
 	w, r := replyWriter("text/event-stream")
-	for _, piece := range []string{"[[SR:unknown " + replyTag[:6], replyTag[6:]} {
+	for _, piece := range []string{"{{unknown {" + replyTag[:6], replyTag[6:]} {
 		_, err := w.WriteString(fmt.Sprintf("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", piece))
 		require.NoError(t, err)
 	}
@@ -126,7 +126,7 @@ func TestPrivacyReplyBracketBeforeToken(t *testing.T) {
 	for _, line := range strings.Split(r.Body.String(), "\n") {
 		got += gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.content").String()
 	}
-	require.Equal(t, "[[SR:unknown "+replyValue, got)
+	require.Equal(t, "{{unknown {"+replyValue, got)
 }
 
 func TestPrivacyNativeReplyJSON(t *testing.T) {
@@ -200,14 +200,14 @@ func TestPrivacyResponsesSnapshots(t *testing.T) {
 func TestPrivacyNativePreservesDanglingBracketEvents(t *testing.T) {
 	for _, tc := range []struct{ protocol, wire string }{
 		{"responses", `event: response.output_text.delta
-data: {"type":"response.output_text.delta","sequence_number":23,"delta":"items["}
+data: {"type":"response.output_text.delta","sequence_number":23,"delta":"items{"}
 
 event: response.output_text.done
-data: {"type":"response.output_text.done","sequence_number":24,"text":"items["}
+data: {"type":"response.output_text.done","sequence_number":24,"text":"items{"}
 
 `},
 		{"messages", `event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"items["}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"items{"}}
 
 event: content_block_stop
 data: {"type":"content_block_stop","index":0}
@@ -273,4 +273,28 @@ func TestPrivacyJSONOverHTTPBeforeCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(len(data)), resp.ContentLength)
 	require.Equal(t, replyValue, gjson.GetBytes(data, "choices.0.message.content").Str)
+}
+
+func TestPrivacyReplyMixedMarkersAndTemplates(t *testing.T) {
+	const literal = "{{.User}} {{name}} {{EMAIL_abcdefgh}} {{TERM_abcdefg1}} {{OTHER_abcdefgh}} {"
+	const tags = "{{TERM_abcdefgh}}{{PHONE_234567ab}}{{PERSON_abcdefgh}}{{EMAIL_abcdefg7}}" + replyTag
+	w, r := replyWriter("text/event-stream")
+	w.x.values["{{TERM_abcdefgh}}"] = "T"
+	w.x.values["{{PHONE_234567ab}}"] = "P"
+	w.x.values["{{PERSON_abcdefgh}}"] = "N"
+	w.x.values["{{EMAIL_abcdefg7}}"] = "E"
+	want := literal + "TPNE" + replyValue
+	input := literal + tags
+	require.True(t, w.fitsReply(input, len(want)))
+	require.False(t, w.fitsReply(input, len(want)-1))
+	for i := range len(input) {
+		_, err := w.WriteString(fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", input[i:i+1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Finish())
+	var got strings.Builder
+	for _, line := range strings.Split(r.Body.String(), "\n") {
+		got.WriteString(gjson.Get(strings.TrimPrefix(line, "data: "), "choices.0.delta.content").Str)
+	}
+	require.Equal(t, want, got.String())
 }

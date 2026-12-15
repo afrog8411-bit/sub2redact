@@ -15,7 +15,7 @@ def respond(handler, wire, model, email):
     if first == 'Return a structured contact.':
         spec = body['response_format']['json_schema']['schema']
         tag = body['messages'][1]['content']
-        if (not re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]',tag) or
+        if (not re.fullmatch(r'\{\{TERM_[a-z2-7]{8}\}\}',tag) or
                 list(spec['properties']) != ['title', 'description'] or
                 spec['properties']['title']['description'] != tag):
             handler.send_error(422)
@@ -43,7 +43,7 @@ def respond(handler, wire, model, email):
         return False
     turns = body['messages']
     token = turns[1]['content']
-    if (not re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]', token) or email in json.dumps(body)
+    if (not re.fullmatch(r'\{\{EMAIL_[a-z2-7]{8}\}\}', token) or email in json.dumps(body)
             or not body['stream_options']['include_usage']):
         handler.send_error(422)
         return True

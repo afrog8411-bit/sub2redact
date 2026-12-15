@@ -3,6 +3,7 @@ import http.client
 import threading
 import contextlib
 import math
+import re
 import socket
 import struct
 import os
@@ -182,7 +183,7 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check, resources=
                     costs[size].append(ms)
             check(len(echo.calls)==expected,'unexpected attempt count')
             for _,wire,headers in echo.calls:
-                check(b'stack-smoke-load-' not in wire and b'[[SR:' in wire and 'stack-smoke-load-' not in headers,'unmasked load sample')
+                check(b'stack-smoke-load-' not in wire and re.search(rb'\{\{EMAIL_[a-z2-7]{8}\}\}', wire) and 'stack-smoke-load-' not in headers,'unmasked load sample')
             rounds += 1
             if rounds%60 == 0:
                 memory.append(snapshot())

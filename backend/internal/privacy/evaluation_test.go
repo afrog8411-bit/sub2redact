@@ -88,7 +88,7 @@ func TestPrivacyQuality(t *testing.T) {
 			sent := gjson.GetBytes(x.Body, "input").Str
 			prefix := strings.TrimSuffix(text, value)
 			token, ok := strings.CutPrefix(sent, prefix)
-			if (kind == "code" && sent == text) || (value != "" && ok && len(token) == 39 && strings.HasPrefix(token, markerStart) && !strings.Contains(sent, value) && x.Restore(sent) == text) {
+			if (kind == "code" && sent == text) || (value != "" && ok && markerLen(token) == len(token) && strings.HasPrefix(token, markerStart) && !strings.Contains(sent, value) && x.Restore(sent) == text) {
 				pass++
 			}
 			x.Close()

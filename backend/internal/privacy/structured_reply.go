@@ -27,7 +27,6 @@ func (w *Writer) restoreJSONText(s string, index int64, fragment, final bool, bu
 		}
 		state = w.jsonStreams[index]
 	}
-	const width = len(markerStart) + 32 + 2
 	var out strings.Builder
 	start := 0
 	for i := 0; i < len(s); i++ {
@@ -41,7 +40,11 @@ func (w *Writer) restoreJSONText(s string, index int64, fragment, final bool, bu
 			case b == '"':
 				state.quoted = false
 				state.prev = '"'
-			case !state.key && b == '[' && len(s)-i >= width && strings.HasPrefix(s[i:], markerStart):
+			case !state.key && b == markerStart[0]:
+				width := markerLen(s[i:])
+				if width == 0 {
+					continue
+				}
 				token := s[i : i+width]
 				original, ok := w.x.values[token]
 				if !ok {

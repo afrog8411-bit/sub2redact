@@ -79,7 +79,7 @@ func (p *scanner) labeledNames(s string) error {
 			}
 			v := s[m[2]:m[3]]
 			if magpie.IsFullName(v) {
-				if err := p.remember(v); err != nil {
+				if err := p.rememberKind("PERSON", v); err != nil {
 					return err
 				}
 			}
@@ -170,7 +170,7 @@ func (p *scanner) nameCells(cells []string, width int, indices []int) error {
 	for _, i := range indices {
 		v := strings.Trim(strings.TrimSpace(cells[i]), "'\"")
 		if nameCell.MatchString(v) && magpie.IsFullName(v) {
-			if err := p.remember(v); err != nil {
+			if err := p.rememberKind("PERSON", v); err != nil {
 				return err
 			}
 		}

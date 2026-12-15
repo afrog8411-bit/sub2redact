@@ -239,7 +239,7 @@ func (n *nativeRequest) read(kind string, v gjson.Result, depth int) (any, error
 	case "value":
 		switch v.Type {
 		case gjson.String:
-			if n.arguments && strings.HasPrefix(v.Str, markerStart) && len(v.Str) == len(markerStart)+32+2 && strings.HasSuffix(v.Str, "]]") {
+			if n.arguments && v.Str != "" && markerLen(v.Str) == len(v.Str) {
 				n.replay = append(n.replay, v.Str)
 				return preservedMarker(v.Str), nil
 			}

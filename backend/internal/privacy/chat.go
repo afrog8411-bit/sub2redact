@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -24,7 +23,7 @@ var (
 )
 
 const MaxChatBytes = 2 << 20
-const markerStart = "[[SR:"
+const markerStart = "{{"
 
 // Exchange belongs to one synchronous request. Never put it in a shared pool.
 type Exchange struct {
@@ -48,16 +47,15 @@ func (x *Exchange) Restore(s string) string {
 		}
 		out.WriteString(s[:i])
 		s = s[i:]
-		const size = len(markerStart) + 32 + 2
-		if len(s) >= size {
+		if size := markerLen(s); size > 0 {
 			if value, ok := x.values[s[:size]]; ok {
 				out.WriteString(value)
 				s = s[size:]
 				continue
 			}
 		}
-		out.WriteString(markerStart)
-		s = s[len(markerStart):]
+		out.WriteByte(s[0])
+		s = s[1:]
 	}
 	out.WriteString(s)
 	return out.String()
@@ -80,7 +78,7 @@ func (p *scanner) scan(text string) (string, error) {
 		return "", ErrUnavailable
 	}
 	p.fields++
-	if p.fields > 4096 || strings.Contains(text, markerStart) {
+	if p.fields > 4096 || containsMarker(text) {
 		return "", ErrUnsupported
 	}
 	if hasCredentialLiteral(text) {
@@ -96,7 +94,7 @@ func (p *scanner) scan(text string) (string, error) {
 		if start < pos || end > len(text) || start >= end || end-start > 512 {
 			return ErrBlocked
 		}
-		if err := p.remember(text[start:end]); err != nil {
+		if err := p.rememberKind(kind, text[start:end]); err != nil {
 			return err
 		}
 		pos = end
@@ -135,7 +133,7 @@ func (p *scanner) scan(text string) (string, error) {
 			if !strings.Contains(text, v) {
 				return "", ErrUnavailable
 			}
-			if err := p.remember(v); err != nil {
+			if err := p.rememberKind(modelKind(p.ctx, v), v); err != nil {
 				return "", err
 			}
 		}
@@ -182,21 +180,21 @@ func NewEngine(detect func(string) ([]string, error)) *Engine {
 }
 func (x *Exchange) Count() int { return len(x.values) }
 func (p *scanner) remember(value string) error {
+	return p.rememberKind("TERM", value)
+}
+func (p *scanner) rememberKind(kind, value string) error {
 	if p.tokens[value] != "" {
 		return nil
 	}
 	if value == "" || len(value) > 512 || len(p.tokens) >= 2048 {
 		return ErrBlocked
 	}
-	var tag [16]byte
-	if len(p.scope) > 0 {
-		h := hmac.New(sha256.New, p.scope)
-		h.Write([]byte(value))
-		copy(tag[:], h.Sum(nil))
-	} else {
-		rand.Read(tag[:])
+	scope := p.scope
+	if len(scope) == 0 {
+		scope = make([]byte, 32)
+		rand.Read(scope)
 	}
-	token := markerStart + hex.EncodeToString(tag[:]) + "]]"
+	token := magpie.ScopedTag(scope, kind, value)
 	if _, ok := p.x.values[token]; ok {
 		return ErrBlocked
 	}
@@ -235,6 +233,7 @@ func (e *Engine) PreparePolicyContext(ctx context.Context, protocol string, body
 	}
 	if p.detect != nil {
 		p.ctx = withMemoScope(p.ctx, p.scope)
+		p.ctx = context.WithValue(p.ctx, modelKindsKey{}, map[string]string{})
 	}
 	if err := p.native(protocol, body); err != nil {
 		x.Close()

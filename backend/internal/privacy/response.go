@@ -304,22 +304,27 @@ func eventPayload(frame []byte) ([]byte, string) {
 // Check the decoded expansion before Restore allocates it. A response can
 // repeat the same request marker hundreds of thousands of times.
 func (w *Writer) fitsReply(s string, limit int) bool {
-	const width = len(markerStart) + 32 + 2
-	n := len(s)
-	for len(s) >= width {
+	for {
 		i := strings.Index(s, markerStart)
-		if i < 0 || len(s)-i < width {
-			break
+		if i < 0 {
+			return len(s) <= limit
 		}
+		if i > limit {
+			return false
+		}
+		limit -= i
 		s = s[i:]
-		if value, ok := w.x.values[s[:width]]; ok {
-			n += len(value) - width
-			s = s[width:]
-		} else {
-			s = s[len(markerStart):]
+		if width := markerLen(s); width > 0 {
+			if value, ok := w.x.values[s[:width]]; ok {
+				limit -= len(value)
+				s = s[width:]
+				continue
+			}
 		}
+		// In "{{{...", the second brace can start a valid marker.
+		s = s[1:]
+		limit--
 	}
-	return n <= limit
 }
 
 // Marshal in bounded chunks: JSON escaping can expand each byte sixfold.
@@ -663,13 +668,9 @@ func (w *Writer) partial(index int64, s string, final bool) string {
 	delete(w.offsets, index)
 	delete(w.tails, index)
 	if !final {
-		const width = len(markerStart) + 32 + 2
-		for i := max(0, len(s)-width+1); i < len(s); i++ {
-			if s[i] != '[' {
-				continue
-			}
+		for i := max(0, len(s)-maxMarkerBytes+1); i < len(s); i++ {
 			piece := s[i:]
-			if !strings.HasPrefix(markerStart, piece) && (!strings.HasPrefix(piece, markerStart) || strings.Contains(piece[len(markerStart):], "[")) {
+			if s[i] != markerStart[0] || !markerPrefix(piece) {
 				continue
 			}
 			if w.tails == nil {

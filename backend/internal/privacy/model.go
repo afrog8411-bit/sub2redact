@@ -52,6 +52,7 @@ func guardContextDetector(find func(context.Context, string) ([]magpie.Span, err
 			}
 		}()
 		phones := phoneRanges(text)
+		kinds, _ := ctx.Value(modelKindsKey{}).(map[string]string)
 		// Merge ordered spans. A labelled mobile may have been split across
 		// phone and card tokens by the model. Never override a secret span.
 		emitPhone := func() { m := phones[0]; out = append(out, text[m[0]:m[1]]); phones = phones[1:] }
@@ -78,6 +79,18 @@ func guardContextDetector(find func(context.Context, string) ([]magpie.Span, err
 					value = trimModelAddress(text, s.Start, s.End)
 				}
 				if value != "" {
+					if kinds != nil {
+						switch s.Label {
+						case "private_person":
+							kinds[value] = "PERSON"
+						case "private_address":
+							kinds[value] = "ADDRESS"
+						case "phone":
+							kinds[value] = "PHONE"
+						case "email":
+							kinds[value] = "EMAIL"
+						}
+					}
 					out = append(out, value)
 				}
 			}

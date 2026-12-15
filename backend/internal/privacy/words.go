@@ -54,7 +54,7 @@ func NewConfiguredEngine(detect func(string) ([]string, error), file string) (*E
 		fields["words"].ForEach(func(_, value gjson.Result) bool {
 			w := value.Str
 			if value.Type != gjson.String || len(words) >= 128 || len(w) > 128 || utf8.RuneCountInString(w) < 2 ||
-				strings.TrimSpace(w) != w || strings.Contains(w, markerStart) || strings.ContainsRune(w, utf8.RuneError) {
+				strings.TrimSpace(w) != w || containsMarker(w) || strings.ContainsRune(w, utf8.RuneError) {
 				valid = false
 				return false
 			}

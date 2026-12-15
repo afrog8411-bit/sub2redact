@@ -279,7 +279,7 @@ func (s *holdoutStats) add(r holdoutStats) {
 }
 
 // 这是公开的出站占位符格式。判定范围只使用 Restore 和构造时的标注。
-var holdoutPlaceholder = regexp.MustCompile(`\[\[SR:[0-9a-f]{32}\]\]`)
+var holdoutPlaceholder = regexp.MustCompile(`\{\{(?:EMAIL|PHONE|PERSON|ADDRESS|TERM)_[a-z2-7]{8}\}\}`)
 
 func (s *holdoutStats) evaluate(engine *privacy.Engine, goal holdoutGoal, c holdoutSample) {
 	s.total++
@@ -397,7 +397,7 @@ func (s holdoutStats) hardFailure(goal holdoutGoal) bool {
 	return false
 }
 
-// 占位符不携带类别。精确率的分母是该输入类别的全部预测区间，
+// 按输入类别评分，避免把错分的占位符排除在分母外。
 // 召回率的分母是该类别全部标注（含意外阻断）。不对家族百分比取平均。
 func (s holdoutStats) passes(goal holdoutGoal) bool {
 	if s.total == 0 || s.hardFailure(goal) {

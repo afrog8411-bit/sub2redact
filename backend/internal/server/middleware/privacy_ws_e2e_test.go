@@ -38,7 +38,7 @@ func TestPrivacyWebSocketE2E(t *testing.T) {
 					return
 				}
 				for _, item := range input {
-					assert.Regexp(t, `^\[\[SR:[a-f0-9]{32}\]\]$`, item.Get("content").Str)
+					assert.Regexp(t, `^\{\{EMAIL_[a-z2-7]{8}\}\}$`, item.Get("content").Str)
 				}
 				token := input[len(input)-1].Get("content").Str
 				c.Header("Content-Type", "text/event-stream")
@@ -63,7 +63,7 @@ func TestPrivacyWebSocketE2E(t *testing.T) {
 				require.Equal(t, address, visible)
 				response := client.receive("response.completed").Get("response")
 				require.Equal(t, address, response.Get("output.0.content.0.text").Str)
-				require.Contains(t, response.Get("id").Str, "[[SR:")
+				require.Regexp(t, emailMarkerPattern, response.Get("id").Str)
 				history = append(history, gin.H{"role": "assistant", "content": visible})
 			}
 		})

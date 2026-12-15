@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+const emailMarkerPattern = `\{\{EMAIL_[a-z2-7]{8}\}\}`
+
+var privacyMarker = regexp.MustCompile(`\{\{(EMAIL|PHONE|PERSON|ADDRESS|TERM)_[a-z2-7]{8}\}\}`)
+var exactEmailMarker = regexp.MustCompile("^" + emailMarkerPattern + "$")
 
 // The local fake provider deliberately echoes a previous request's token to
 // a different client. Only the current request's own text may be restored.
@@ -77,11 +83,11 @@ func TestPrivacyLoopbackProvider(t *testing.T) {
 		raw := <-captured
 		require.NotContains(t, raw, emailA)
 		require.NotContains(t, raw, emailB)
-		require.Contains(t, raw, "[[SR:")
+		require.Regexp(t, emailMarkerPattern, raw)
 		require.Contains(t, out.Body.String(), tc.email)
 		if tc.key == "b" {
 			require.NotContains(t, out.Body.String(), emailA)
-			require.Contains(t, out.Body.String(), "[[SR:")
+			require.Regexp(t, emailMarkerPattern, out.Body.String())
 		}
 	}
 	blocked := post("b", "API_KEY=sk-"+strings.Repeat("xy"+"7q29Qz", 5))

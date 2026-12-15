@@ -95,7 +95,7 @@ func measurePrivacyHTTP(t *testing.T, engine *privacy.Engine, kib, workers int, 
 	router.POST(path, func(c *gin.Context) {
 		b, err := io.ReadAll(c.Request.Body)
 		turn := gjson.GetBytes(b, "messages.1.content").String()
-		if err != nil || (engine != nil && (bytes.Contains(b, []byte(capacityDomain)) || !strings.Contains(turn, "[[SR:"))) {
+		if err != nil || (engine != nil && (bytes.Contains(b, []byte(capacityDomain)) || !strings.Contains(turn, "{{EMAIL_"))) {
 			c.AbortWithStatus(500)
 			return
 		}
@@ -195,7 +195,7 @@ func TestPrivacyModelBurst(t *testing.T) {
 		calls.Add(1)
 		b, e := io.ReadAll(c.Request.Body)
 		turn := gjson.GetBytes(b, "messages.1.content").String()
-		if e != nil || bytes.Contains(b, []byte(capacityDomain)) || !strings.Contains(turn, "[[SR:") {
+		if e != nil || bytes.Contains(b, []byte(capacityDomain)) || !strings.Contains(turn, "{{EMAIL_") {
 			c.AbortWithStatus(500)
 			return
 		}

@@ -22,7 +22,7 @@ func TestPrivacyInputTokensExactSubpath(t *testing.T) {
 			raw, err := io.ReadAll(c.Request.Body)
 			require.NoError(t, err)
 			token := gjson.GetBytes(raw, "input").Str
-			require.Contains(t, token, "[[SR:")
+			require.Regexp(t, emailMarkerPattern, token)
 			require.False(t, gjson.GetBytes(raw, "store").Exists())
 			require.Equal(t, int64(len(raw)), c.Request.ContentLength)
 			replay, err := c.Request.GetBody()
@@ -63,7 +63,7 @@ func TestPrivacyInputTokensExactSubpath(t *testing.T) {
 		ok := request(http.MethodPost, "/input_tokens", false)
 		require.Equal(t, 200, ok.Code, prefix)
 		require.NotContains(t, ok.Body.String(), "probe@outlook.com")
-		require.Contains(t, ok.Body.String(), "[[SR:")
+		require.Regexp(t, emailMarkerPattern, ok.Body.String())
 		bad := request(http.MethodPost, "/input_tokens", true)
 		require.Equal(t, 502, bad.Code)
 		require.Empty(t, bad.Body.String())

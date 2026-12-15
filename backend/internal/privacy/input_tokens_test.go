@@ -30,7 +30,7 @@ func TestPrivacyInputTokensScope(t *testing.T) {
 	doc := gjson.ParseBytes(count.Body)
 	require.False(t, doc.Get("store").Exists(), "the count endpoint cannot receive generation options")
 	token := gjson.GetBytes(create.Body, "instructions").Str
-	require.Contains(t, token, "[[SR:")
+	require.Contains(t, token, "{{EMAIL_")
 	for _, field := range []string{"instructions", "input.0.content", "input.1.content.0.text", "input.2.content.0.text", "input.4.output", "tools.0.description", "tools.0.parameters.properties.query.description", "tools.1.tools.0.description"} {
 		require.Equal(t, token, doc.Get(field).Str, field)
 	}

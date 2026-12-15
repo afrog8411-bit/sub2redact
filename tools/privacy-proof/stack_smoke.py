@@ -26,6 +26,8 @@ BACKEND = ROOT / 'backend'
 DOCKER = 'docker.cmd' if os.name == 'nt' else 'docker'
 HOST = '127.0.0.1'
 MODEL = 'gpt-4.1-mini'
+EMAIL_MARKER = re.compile(r'\{\{EMAIL_[a-z2-7]{8}\}\}')
+MARKER = re.compile(r'\{\{(EMAIL|PHONE|PERSON|ADDRESS|TERM)_[a-z2-7]{8}\}\}')
 EMAIL = 'stack-smoke-91f234bd@outlook.com'
 
 
@@ -83,7 +85,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
         if self.path == '/v1/responses':
             if hasattr(self.server, 'goal_fixture'):
                 return self.server.goal_fixture.respond(self, raw)
-            tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['input']))
+            tokens = EMAIL_MARKER.findall(json.dumps(json.loads(raw)['input']))
             if not tokens or b'probe@outlook.com' in raw:
                 return self.send_error(422)
             self.send_response(200)
@@ -109,7 +111,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'{"input_tokens":73}')
             return
         if self.path.partition('?')[0] == '/v1/messages':
-            tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(json.loads(raw)['messages']))
+            tokens = EMAIL_MARKER.findall(json.dumps(json.loads(raw)['messages']))
             if not tokens or b'probe@outlook.com' in raw:
                 return self.send_error(422)
             self.send_response(200)
@@ -131,7 +133,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
                 if turn != 1:
                     label = 'fixture-data' if turn == 0 else 'updated-data'
                     check(label in json.dumps(results), 'missing Read output')
-                    tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', json.dumps(results))
+                    tokens = EMAIL_MARKER.findall(json.dumps(results))
                     check(tokens, 'missing masked email')
                 turn += 1
                 self.server.tool_turn = turn
@@ -154,7 +156,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
                       usage=dict(prompt_tokens=17, completion_tokens=5, total_tokens=22))
         if text.startswith('Tool replay '):
             token = text.removeprefix('Tool replay ')
-            if not re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]', token):
+            if not EMAIL_MARKER.fullmatch(token):
                 return self.send_error(422)
             fn = dict(name='fixture_lookup', arguments=json.dumps({'email':token}))
             result['choices'][0].update(finish_reason='tool_calls',message=dict(role='assistant',content=None,
@@ -239,7 +241,7 @@ def verify_count_tokens(port, key, echo, sql, baseline):
         check(target.partition('?')[0] == '/v1/messages/count_tokens' and 'metadata' not in frame
               and EMAIL not in json.dumps(frame)+headers and key not in headers, 'count egress')
         tag = frame['system']
-        check(re.fullmatch(r'\[\[SR:[a-f0-9]{32}\]\]', tag)
+        check(EMAIL_MARKER.fullmatch(tag)
               and frame['messages'][0]['content']==tag and expected in (None, tag), 'count scope')
         expected = tag
         secret = dict(probe, system='API_KEY=sk-'+'Sample12'*5)
@@ -299,7 +301,7 @@ def verify_prefix(port, key, other, echo, sql):
                   and EMAIL not in json.dumps(frame), 'unsafe or missing scoped cache key')
             routing.append(hint)
         check(EMAIL not in json.dumps(messages) + headers and account not in headers, 'prefix leak')
-        tokens = re.findall(r'\[\[SR:[a-f0-9]{32}\]\]', messages[0]['content'])
+        tokens = EMAIL_MARKER.findall(messages[0]['content'])
         check(len(tokens) == 1 and messages[0]['content'].replace(tokens[0], EMAIL) == history
               and messages[-1]['content'].replace(tokens[0], EMAIL) == last, 'prefix mismatch')
         calls.append((wire, tokens[0]))
@@ -329,7 +331,7 @@ def verify_tool_replay(port, key, other, echo):
     first = request(port,path,key,payload=body)['choices'][0]['message']
     fn = first['tool_calls'][0]['function']
     token = json.loads(fn['arguments'])['email']
-    check(token.startswith('[[SR:') and EMAIL not in fn['arguments'],'unexpected tool argument')
+    check(EMAIL_MARKER.fullmatch(token) and EMAIL not in fn['arguments'],'unexpected tool argument')
     history.extend([first, dict(role='tool',tool_call_id='call_synthetic',content='Result '+EMAIL)])
     request(port,path,other,expected=422,payload=body)
     second = request(port,path,key,payload=body)['choices'][0]['message']['content']
@@ -435,7 +437,7 @@ def verify_policies(port, tokens, keys, echo, enabled):
         phrase = '明早和欧阳知微一起去。'
         reply = request(port, '/v1/chat/completions',keys[0],phrase)
         wire = json.loads(echo.calls[-1][1])['messages'][-1]['content']
-        check('欧阳知微' not in wire and '[[SR:' in wire, 'enhanced contact egress')
+        check('欧阳知微' not in wire and MARKER.search(wire), 'enhanced contact egress')
         check(reply['choices'][0]['message']['content']=='Echo '+phrase,'enhanced contact restore')
         before=len(echo.calls)
         request(port,'/v1/chat/completions',keys[0], 'x'*9000,503)
@@ -498,7 +500,7 @@ def verify_rollback_policy(port, panel, kid, keys, echo, sql):
         _, raw, headers = echo.calls[-1]
         body = json.loads(raw)
         content = body['messages'][-1]['content']
-        check(secret not in json.dumps(body, ensure_ascii=False)+headers and '[[SR:' in content,
+        check(secret not in json.dumps(body, ensure_ascii=False)+headers and MARKER.search(content),
               'rollback masking failed')
         if key == keys[1]:
             check(term in content, 'word list crossed accounts')
@@ -863,7 +865,7 @@ def run(stack, tmp, binary):
         attempts = echo.calls[before:]
         check(len(attempts)==2 and reply['choices'][0]['message']['content']=='Echo '+EMAIL, 'retry reply/count')
         bodies=[json.loads(wire)['messages'][-1]['content'] for _,wire,_ in attempts]
-        check(bodies[0]==bodies[1] and marker not in bodies[0] and '[[SR:' in bodies[0], 'retry not masked')
+        check(bodies[0]==bodies[1] and marker not in bodies[0] and EMAIL_MARKER.search(bodies[0]), 'retry not masked')
         for _ in range(25):
             billed=sql(f"SELECT count(*) FROM usage_logs WHERE api_key_id=(SELECT id FROM api_keys WHERE name='{group}')")
             if billed!='0': break

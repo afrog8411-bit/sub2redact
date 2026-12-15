@@ -46,7 +46,7 @@ func TestStructuredReplyValues(t *testing.T) {
 				if p == "chat" {
 					token = gjson.GetBytes(x.Body, "messages.0.content").Str
 				}
-				require.True(t, strings.HasPrefix(token, markerStart))
+				require.Regexp(t, `^\{\{TERM_[a-z2-7]{8}\}\}$`, token)
 				inner := `{"` + token + `":"` + token + `","record":["` + token + `"]}`
 				want := `{"` + token + `":` + string(escaped) + `,"record":[` + string(escaped) + `]}`
 				frame := func(s string, fragment bool) string {
@@ -94,4 +94,19 @@ func TestStructuredReplyValues(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestStructuredReplyMixedMarkerBudget(t *testing.T) {
+	w, _ := replyWriter("application/json")
+	const term = "{{TERM_abcdefgh}}"
+	w.x.values[term] = "term"
+	const input = `{"{{name}}":"{{.User}}` + term + replyTag + `{{PHONE_abcdefgh}}"}`
+	encoded, err := json.Marshal(replyValue)
+	require.NoError(t, err)
+	want := `{"{{name}}":"{{.User}}term` + string(encoded[1:len(encoded)-1]) + `{{PHONE_abcdefgh}}"}`
+	got, err := w.restoreJSONText(input, 0, false, true, len(want))
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	_, err = w.restoreJSONText(input, 0, false, true, len(want)-1)
+	require.ErrorIs(t, err, errReplyLimit)
 }
