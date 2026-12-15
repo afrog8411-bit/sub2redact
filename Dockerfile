@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# Use the bundled BuildKit frontend so cached bases can build without pulling an extra frontend.
 # =============================================================================
 # Sub2API Multi-Stage Dockerfile
 # =============================================================================
@@ -41,7 +41,9 @@ RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/stor
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
-RUN pnpm run build
+# Set the build heap explicitly because Node's automatic limit can be too low for vue-tsc.
+ARG FRONTEND_NODE_HEAP_MB=2304
+RUN NODE_OPTIONS="--max-old-space-size=${FRONTEND_NODE_HEAP_MB}" pnpm run build
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
@@ -52,10 +54,6 @@ RUN pnpm run build
 # build (emulated networking here was dropping module fetches with EOF).
 FROM --platform=${BUILDPLATFORM} ${GOLANG_IMAGE} AS backend-builder
 
-# Build arguments for version info (set by CI)
-ARG VERSION=
-ARG COMMIT=docker
-ARG DATE
 ARG GOPROXY
 ARG GOSUMDB
 # Populated by buildx from the --platform target (e.g. linux/amd64).
@@ -83,6 +81,13 @@ COPY backend/ ./
 # Copy frontend dist from previous stage (must be after backend copy to avoid being overwritten)
 COPY --from=frontend-builder /app/backend/internal/web/dist ./internal/web/dist
 
+# Keep revision-specific arguments out of the dependency cache. Limit
+# package parallelism on small deployment hosts.
+ARG VERSION=
+ARG COMMIT=docker
+ARG DATE
+ARG BACKEND_BUILD_PROCS=1
+ARG BACKEND_BUILD_MEMORY=1200MiB
 # Build the binary (BuildType=release for CI builds, embed frontend)
 # Version precedence: build arg VERSION > exact git tag > cmd/server/VERSION
 RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
@@ -90,7 +95,7 @@ RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
     VERSION_VALUE="${VERSION}" && \
     if [ -z "${VERSION_VALUE}" ]; then VERSION_VALUE="$(./scripts/resolve-version.sh)"; fi && \
     DATE_VALUE="${DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" && \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
+    GOMAXPROCS="${BACKEND_BUILD_PROCS}" GOMEMLIMIT="${BACKEND_BUILD_MEMORY}" CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
     -tags embed \
     -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=release" \
     -trimpath \
@@ -109,8 +114,11 @@ FROM ${ALPINE_IMAGE}
 
 # Labels
 LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
-LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+ARG COMMIT=docker
+LABEL org.opencontainers.image.revision="${COMMIT}"
+LABEL org.opencontainers.image.title="Sub2Redact"
+LABEL description="Sub2Redact privacy gateway based on Sub2API"
+LABEL org.opencontainers.image.source="https://github.com/afrog8411-bit/sub2redact"
 
 # Install runtime dependencies
 RUN apk add --no-cache \

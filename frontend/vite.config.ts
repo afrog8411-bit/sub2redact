@@ -87,6 +87,8 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       checker({
+        // pnpm run build 已先执行 vue-tsc -b，直接调用 Vite 构建时仍需检查。
+        enableBuild: process.env.npm_lifecycle_event !== 'build',
         vueTsc: true
       }),
       injectPublicSettings(backendUrl)
