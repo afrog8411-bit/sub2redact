@@ -82,6 +82,7 @@
         >
           {{ isAuthenticated ? t('home.goToDashboard') : t('home.login') }}
         </router-link>
+        <PrivacyNotice class="mt-6" />
       </div>
     </main>
 
@@ -225,6 +226,7 @@
                 <Icon name="arrowRight" size="md" class="ml-2" :stroke-width="2" />
               </router-link>
             </div>
+            <PrivacyNotice class="mt-6" />
           </div>
 
           <!-- Right: Terminal Animation -->
@@ -497,6 +499,7 @@
 </template>
 
 <script setup lang="ts">
+import PrivacyNotice from '@/components/privacy/PrivacyNotice.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'

@@ -17,7 +17,12 @@
           <p>站长承诺不人工查看你的对话、代码和模型回复。服务器仍会收到你发来的内容。本页无法独立核验运营者是否履行承诺。</p>
           <p>按公开源码的设计，此版本为所有用户默认开启 Chat、Responses 和 Messages 的服务端文本脱敏。命中的内容会被替换或拦截，未识别的内容可能发往模型供应商。图片、附件和未支持的请求会被拒绝。</p>
         </section>
-        <section aria-labelledby="local-privacy" class="rounded-xl border border-teal-300/20 bg-teal-300/5 p-5 lg:col-start-1 lg:row-start-2">
+        <section aria-labelledby="privacy-limits" class="space-y-3 rounded-xl border border-slate-700 p-5 text-sm leading-relaxed text-slate-300">
+          <h2 id="privacy-limits" class="text-lg font-semibold text-slate-100">使用须知与风险提示</h2>
+          <p>自动脱敏无法保证 100% 识别和拦截，也可能误删或替换正常内容。请在发送前检查对话、代码、日志和工具输出，移除密码、真实密钥、客户资料及其他机密信息。执行模型生成的命令前，请核对参数。</p>
+          <p>脱敏会用短标记替换识别出的文字。替换后，即使看起来是同一段对话，模型供应商也可能无法复用之前的提示词缓存。缓存命中率、Token 用量和费用都可能变化，请留意用量记录。</p>
+        </section>
+        <section aria-labelledby="local-privacy" class="rounded-xl border border-teal-300/20 bg-teal-300/5 p-5 lg:col-start-1 lg:row-start-3">
           <h2 id="local-privacy" class="text-lg font-semibold">先在自己的设备上脱敏</h2>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">可选用开源工具 Magpie。开启脱敏，让客户端通过它连接本站，先用虚构信息测试。未命中的内容和其余上下文仍会发到本站。</p>
           <a href="https://github.com/yetone/Magpie/releases/latest" target="_blank" rel="noopener noreferrer"
@@ -27,7 +32,7 @@
           </a>
           <span class="ml-3 inline-block text-xs text-slate-300">GitHub 官方发布页</span>
         </section>
-        <section aria-labelledby="build-heading" class="min-w-0 space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 text-sm leading-relaxed text-slate-300 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-stretch lg:p-6">
+        <section aria-labelledby="build-heading" class="min-w-0 space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 text-sm leading-relaxed text-slate-300 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:self-stretch lg:p-6">
           <h2 id="build-heading" class="text-lg font-semibold text-slate-100">本站程序 · 服务端自报</h2>
           <p class="border-l-2 border-amber-300/70 pl-3 text-amber-100">本站线上启用状态未知。本页无法确认生产配置，也无法证明你的请求实际经过了脱敏。</p>
           <div role="status" class="space-y-1">

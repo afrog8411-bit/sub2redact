@@ -336,6 +336,10 @@ export default {
 
   // Usage
   privacyCenter: {
+    noticeTitle: 'Before you send',
+    noticeRisk: 'We redact supported text by default. Detection and blocking are not 100% reliable. Missed details may reach the model provider. Remove passwords, keys and personal data first.',
+    noticeCache: 'Redaction may reduce prompt cache hits and change token usage and costs.',
+    noticeMore: 'Protection limits and local redaction',
     title: 'Privacy Center',
     period: 'My redactions · Last 7 days (UTC)',
     checked: 'Requests checked',

@@ -2,6 +2,7 @@
   <AppLayout>
     <p v-if="!session" role="alert" class="card p-5">{{ t('privacyCenter.sessionChanged') }}</p>
     <div v-else class="flex min-w-0 flex-col gap-5 text-gray-900 dark:text-dark-100">
+      <PrivacyNotice />
       <section class="card p-5">
         <header class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="font-semibold">{{ t('privacyCenter.period') }}</h2>
@@ -105,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import PrivacyNotice from '@/components/privacy/PrivacyNotice.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'

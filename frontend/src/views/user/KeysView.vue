@@ -3,6 +3,7 @@
     <p v-if="!session" role="alert" class="card p-5">{{ t('privacyCenter.sessionChanged') }}</p>
     <TablePageLayout v-else>
       <template #filters>
+        <PrivacyNotice class="mb-3" />
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
             <SearchInput
@@ -1212,6 +1213,7 @@
 </template>
 
 <script setup lang="ts">
+import PrivacyNotice from '@/components/privacy/PrivacyNotice.vue'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
