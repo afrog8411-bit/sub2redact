@@ -9,9 +9,8 @@ from pathlib import Path
 import re
 import secrets
 import subprocess as sp
-import time
 
-from stack_smoke import BACKEND, DOCKER, HOST, ROOT, check, docker
+from stack_smoke import BACKEND, DOCKER, HOST, ROOT, check, docker, wait_postgres
 
 
 def sha256(path):
@@ -36,12 +35,7 @@ def run(binary, risks):
         docker('start',cid)
         host, port = docker('port',cid,'5432/tcp').split(':')
         check(host == HOST and port.isdecimal(), 'PostgreSQL must be loopback only')
-        for _ in range(40):
-            if sp.run([DOCKER,'exec',cid,'pg_isready','-h',HOST],capture_output=True,timeout=10).returncode == 0:
-                break
-            time.sleep(.25)
-        else:
-            raise RuntimeError('database unavailable')
+        wait_postgres(cid)
         env = dict(os.environ, PROMPT_AUDIT_TEST_REDIS_ADDR=f'{HOST}:{redis_port}',
                    PROMPT_AUDIT_TEST_POSTGRES_DSN=f'postgres://postgres:{password}@{HOST}:{port}/postgres?sslmode=disable',
                    PRIVACY_AUDIT_SNAPSHOT='1')

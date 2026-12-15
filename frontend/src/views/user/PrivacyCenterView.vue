@@ -46,15 +46,16 @@
           </router-link>
         </div>
       </section>
-      <section aria-labelledby="policy-title" class="card space-y-3 p-5 text-sm" :class="{ 'order-first': hasTarget }">
-        <header class="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="policy-title" ref="policyTitle" tabindex="-1" class="text-base font-semibold">{{ t('privacyCenter.policies') }}</h2>
-          <router-link v-if="hasTarget" to="/privacy" class="text-primary-600 hover:underline dark:text-primary-400">
+      <section aria-labelledby="policy-title" class="card space-y-3 p-4 text-sm sm:p-5" :class="{ 'order-first': hasTarget }">
+        <header class="flex items-center gap-2 sm:gap-3">
+          <h2 id="policy-title" ref="policyTitle" tabindex="-1" class="mr-auto min-w-0 rounded text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2">{{ t('privacyCenter.policies') }}</h2>
+          <router-link v-if="hasTarget" to="/privacy" class="shrink-0 text-xs text-primary-600 hover:underline dark:text-primary-400 sm:text-sm">
             {{ t('privacyCenter.showAll') }}
           </router-link>
-          <button class="btn btn-secondary btn-sm gap-2" :disabled="policyBusy" @click="reloadPolicies">
-            <Icon name="refresh" size="sm" :class="{ 'motion-safe:animate-spin': policyBusy }" />
-            {{ t('common.refresh') }}
+          <button class="btn btn-secondary btn-sm group shrink-0 gap-2 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-2" :disabled="policyBusy"
+            :aria-label="t('common.refresh')" :title="t('common.refresh')" @click="reloadPolicies">
+            <Icon name="refresh" size="sm" aria-hidden="true" :class="policyBusy ? 'motion-safe:animate-spin' : 'motion-safe:transition-transform motion-safe:group-hover:rotate-45'" />
+            <span class="hidden sm:inline">{{ t('common.refresh') }}</span>
           </button>
         </header>
         <p v-if="visiblePolicies.length" class="text-gray-600 dark:text-dark-300">{{ t('privacyCenter.policyHint') }}</p>
@@ -77,7 +78,7 @@
                 </span>
                 <div role="group" :aria-labelledby="`policy-${key.id}`" class="flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
                   <button v-for="mode in modes" :key="mode" :aria-pressed="key.mode === mode"
-                    class="rounded-md px-3 py-1.5 font-medium transition-colors"
+                    class="min-h-9 rounded-md px-3 py-1.5 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 motion-safe:transition-colors"
                     :class="key.mode === mode ? 'bg-white shadow-sm dark:bg-dark-600' : 'text-gray-600 enabled:hover:text-primary-600 disabled:opacity-50 dark:text-dark-300'"
                     :disabled="policyBusy || key.mode === mode || (mode === 'enhanced' && !policies.enhancedAvailable)"
                     @click="savePolicy(key, mode)">

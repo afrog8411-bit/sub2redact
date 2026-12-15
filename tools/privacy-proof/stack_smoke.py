@@ -35,8 +35,27 @@ def check(ok, message):
 
 
 def docker(*args, sql=None):
-    return sp.run([DOCKER, *args], input=sql, text=True, stdout=sp.PIPE,
-                  check=True, timeout=45).stdout.strip()
+    try:
+        result = sp.run([DOCKER,*args],input=sql.encode('utf8') if sql is not None else None,
+                        capture_output=True,check=True,timeout=45)
+        return result.stdout.decode('utf8').strip()
+    except (OSError,sp.SubprocessError,UnicodeError) as error:
+        # Docker arguments include the synthetic database password. Stderr
+        # may contain query data or a Windows launcher message in UTF-16.
+        raise RuntimeError(f'isolated Docker {args[0]} failed ({type(error).__name__})') from None
+
+
+def wait_postgres(cid):
+    # This only checks the temporary DB startup, never replays an API request.
+    for _ in range(40):
+        try:
+            result = sp.run([DOCKER,'exec',cid,'pg_isready','-h',HOST],capture_output=True,timeout=10)
+        except sp.TimeoutExpired:
+            raise RuntimeError('Docker readiness command exceeded 10s') from None
+        if result.returncode == 0 and b'accepting connections' in result.stdout:
+            return
+        time.sleep(.25)
+    raise RuntimeError('PostgreSQL startup timeout')
 
 
 class Echo(http.server.BaseHTTPRequestHandler):
@@ -567,12 +586,7 @@ def run(stack, tmp, binary):
         return docker('exec', '-i', cid, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
                       '-U', 'postgres', sql=query + '\n')
 
-    for _ in range(40):
-        if 'accepting connections' in sp.run([DOCKER, 'exec', cid, 'pg_isready', '-h', HOST], capture_output=True, timeout=10, text=True).stdout:
-            break
-        time.sleep(.25)
-    else:
-        raise RuntimeError('PostgreSQL startup timeout')
+    wait_postgres(cid)
     with socket.socket() as s:
         s.bind((HOST, 0))
         app_port = s.getsockname()[1]
@@ -845,6 +859,21 @@ def run(stack, tmp, binary):
         print(status, 'retry: both attempts masked and one usage row')
         retries[status]=dict(attempts=len(attempts), usage_rows=int(billed))
     verify_metadata(app_port, key, echo)
+    browser = None
+    if os.getenv('PRIVACY_LIVE_UI') == '1':
+        check(build['receipt_match'] and model_dir and not os.getenv('PRIVACY_ROLLBACK_EXE')
+              and not os.getenv('PRIVACY_SOAK_SECONDS'), 'UI needs a paired build, model and independent fixture')
+        from browser_live import verify as exercise_ui
+        before = len(echo.calls)
+        with binary.open('rb') as source_file:
+            sha = hashlib.file_digest(source_file,'sha256').hexdigest()
+        browser = exercise_ui(app_port,tokens[0],kid,sha,build['commit'],build['tested_utc'])
+        state = sql(f"select mode,version from privacy_key_policy where key_id={int(kid)}")
+        check(state == 'standard|6' and len(echo.calls)==before,'browser updates did not persist cleanly')
+        check(browser == dict(widths=[360,1440], policy_version=6, receipt_match=True, summary_days=7,
+                              writes=4, last_mode='standard'), 'incomplete live UI verification')
+        browser.update(live=True,forwarded=len(echo.calls)-before)
+        print('real embedded UI verified, version 6 persisted, no generation requests')
     proxy = None
     if nginx := os.getenv('PRIVACY_NGINX_EXE'):
         from stack_proxy import probe
@@ -912,7 +941,7 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', build=build, stable_key_guard=True, programming=programming,
+    return dict(schema='sub2redact-stack-v1', build=build, stable_key_guard=True, browser=browser, programming=programming,
                 output_check=output_check, responses_ws=sockets, application_log_parts=log_parts,
                 metadata_checked=True, count_tokens=counts, compressed_retry=True, container_image=image,
                 release_image=bool(runtime), backup=backup, proxy=proxy, update_guard=bool(update_guard),
