@@ -342,7 +342,7 @@ export default {
   // Usage
   privacyCenter: {
     noticeTitle: '使用前请注意',
-    noticeRisk: '本站默认对支持的文本脱敏，但无法保证 100% 识别和拦截。漏检的原文可能发给模型供应商。请先移除密码、密钥和个人隐私信息。',
+    noticeRisk: '本站默认对支持的文本脱敏，但无法保证 100% 识别和拦截。漏检的原文可能发给模型供应商。',
     noticeCache: '脱敏可能降低提示词缓存命中率，改变 Token 用量和费用。',
     noticeMore: '了解保护范围与本地脱敏',
     title: '隐私中心',
