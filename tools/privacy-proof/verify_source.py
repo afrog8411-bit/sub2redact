@@ -8,17 +8,23 @@ import re
 import subprocess
 import zipfile
 
+from verify_release import pairs
+
 
 def verify_source(executable, archive, receipt):
     with executable.open('rb') as binary:
         sha = hashlib.file_digest(binary, 'sha256').hexdigest()
-    if json.loads(receipt.read_bytes())['executable_sha256'] != sha:
+    record = json.loads(receipt.read_bytes(), object_pairs_hook=pairs)
+    if record['executable_sha256'] != sha:
         raise ValueError('receipt digest mismatch')
     info = subprocess.check_output(['go', 'version', '-m', executable.resolve()],
                                    env=dict(os.environ, GOTOOLCHAIN='local', GOPROXY='off'), timeout=30)
     match = re.findall(rb'(?m)^\s*build\s+vcs\.revision=([0-9a-f]{40})\s*$', info)
     if len(match) != 1 or not re.search(rb'(?m)^\s*build\s+vcs\.modified=false\s*$', info):
         raise ValueError('missing or dirty build metadata')
+    if 'build' in record and (record['build'].get('commit') != match[0].decode() or
+                              record['build'].get('binary_checked') is not True):
+        raise ValueError('reported commit does not match Go VCS metadata')
     with zipfile.ZipFile(archive) as source:
         if source.comment != match[0] or source.testzip() is not None:
             raise ValueError('source archive revision or CRC mismatch')

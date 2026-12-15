@@ -28,6 +28,16 @@ class SourceCheck(unittest.TestCase):
     def test_match(self):
         self.assertEqual(self.check(), 'a'*40)
 
+    def test_reported_revision(self):
+        receipt = json.loads(self.receipt.read_bytes())
+        receipt['build'] = dict(commit='b'*40,binary_checked=True)
+        self.receipt.write_text(json.dumps(receipt))
+        with self.assertRaises(ValueError):
+            self.check()
+        receipt['build']['commit'] = 'a'*40
+        self.receipt.write_text(json.dumps(receipt))
+        self.assertEqual(self.check(),'a'*40)
+
     def test_dirty_or_wrong_revision(self):
         for args in [dict(dirty=b'true'), dict(revision=b'b'*40), dict(revision=b'')]:
             with self.subTest(args=args), self.assertRaises(ValueError):
