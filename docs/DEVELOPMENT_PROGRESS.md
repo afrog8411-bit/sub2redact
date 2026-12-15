@@ -1,5 +1,14 @@
 # Sub2Redact 候选版交付与验收
 
+## Linux amd64 隔离验收
+
+源码 8826597，Go 1.27.5，CGO_ENABLED=0，embed 前端。WSL 原生程序与独立非 root 容器运行同一二进制。容器使用 scratch、只读根文件系统、临时数据区、主机回环网络、只读时区和 CA 文件。首次容器启动因缺少上海时区失败，补挂后通过。Docker Hub 连接被拒绝，尚未验收官方 Dockerfile 的 Alpine 多阶段构建。容器仅用于隔离测试。
+
+[容器验单](../tools/privacy-proof/linux-container.json) · [原生长测](../tools/privacy-proof/linux-duration.json)。两次均核对 310 项迁移、三把 Key、双用户、工具历史、增强策略、管理更新保护、故障重试、Redis 与 PostgreSQL 恢复。长测先加载模型再切回标准模式，1800 秒内 3502 次转发、3502 条用量和 98 次拒绝。含功能测试共恢复 3522 条用量。1、4、32、128 KiB 端到端 P95 为 65.582、69.084、101.426、147.933 ms。进程峰值 RSS 180.51 MiB。四类独立探测零错误。WSL 内存约 2.84 GiB，Go 并行度 3，未证明 3 核 4 GB 整机容量。Linux 未复测桌面 CLI、Nginx 和跨版本回退。
+
+解包后核对 SHA256SUMS.txt。运行 `python3 -B tools/privacy-proof/verify_linux.py sub2redact tools/privacy-proof/linux-container.json tools/privacy-proof/linux-duration.json`。如已安装 Go，运行 `python3 -B tools/privacy-proof/verify_source.py sub2redact sub2redact-source.zip tools/privacy-proof/linux-duration.json`。启动前在独立目录准备 PostgreSQL、Redis、时区数据库、证书及独立配置。参考 [部署说明](../tools/privacy-proof/chat-pilot.md)，禁止复用生产凭据。
+
+
 本地分支 `dev/privacy-boundary-m0`。适合隔离测试，尚未生产部署。[部署、升级和回滚](../tools/privacy-proof/chat-pilot.md) · [整栈验单](../tools/privacy-proof/candidate-receipt.json) · [合成质量报告](../tools/privacy-proof/quality.md) · [HTTP 性能报告](../tools/privacy-proof/performance.md)
 
 ## RC9 反向代理与备份恢复

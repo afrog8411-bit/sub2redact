@@ -1,0 +1,242 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "container_image": null,
+  "backup": {
+    "migrations": 310,
+    "usage": 3522,
+    "policies": 1,
+    "stats_rows": 2,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": null,
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T03:41:48.371974+00:00",
+  "executable_sha256": "0bd0ac0808781df15b90546f2c642221bd30927fa59828aa7eddef085235efbc",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": {
+    "seconds": 1800.0,
+    "forwarded": 3502,
+    "denied": 98,
+    "usage": 3502,
+    "concurrency": 2,
+    "interval": 1.0,
+    "memory": [
+      {
+        "current_mib": 156.56,
+        "peak_mib": 156.56
+      },
+      {
+        "current_mib": 163.78,
+        "peak_mib": 163.78
+      },
+      {
+        "current_mib": 176.55,
+        "peak_mib": 176.55
+      },
+      {
+        "current_mib": 177.5,
+        "peak_mib": 177.5
+      },
+      {
+        "current_mib": 177.62,
+        "peak_mib": 177.62
+      },
+      {
+        "current_mib": 177.78,
+        "peak_mib": 177.78
+      },
+      {
+        "current_mib": 177.81,
+        "peak_mib": 177.81
+      },
+      {
+        "current_mib": 178.57,
+        "peak_mib": 178.57
+      },
+      {
+        "current_mib": 178.67,
+        "peak_mib": 178.67
+      },
+      {
+        "current_mib": 178.7,
+        "peak_mib": 178.7
+      },
+      {
+        "current_mib": 178.96,
+        "peak_mib": 178.96
+      },
+      {
+        "current_mib": 179.0,
+        "peak_mib": 179.0
+      },
+      {
+        "current_mib": 179.01,
+        "peak_mib": 179.01
+      },
+      {
+        "current_mib": 179.02,
+        "peak_mib": 179.02
+      },
+      {
+        "current_mib": 179.25,
+        "peak_mib": 179.25
+      },
+      {
+        "current_mib": 179.56,
+        "peak_mib": 179.56
+      },
+      {
+        "current_mib": 179.88,
+        "peak_mib": 179.88
+      },
+      {
+        "current_mib": 179.95,
+        "peak_mib": 179.95
+      },
+      {
+        "current_mib": 180.16,
+        "peak_mib": 180.16
+      },
+      {
+        "current_mib": 180.18,
+        "peak_mib": 180.18
+      },
+      {
+        "current_mib": 180.22,
+        "peak_mib": 180.22
+      },
+      {
+        "current_mib": 180.23,
+        "peak_mib": 180.23
+      },
+      {
+        "current_mib": 180.23,
+        "peak_mib": 180.23
+      },
+      {
+        "current_mib": 180.23,
+        "peak_mib": 180.23
+      },
+      {
+        "current_mib": 180.5,
+        "peak_mib": 180.5
+      },
+      {
+        "current_mib": 180.5,
+        "peak_mib": 180.5
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      },
+      {
+        "current_mib": 180.51,
+        "peak_mib": 180.51
+      }
+    ],
+    "p95_ms": {
+      "1": 65.582,
+      "4": 69.084,
+      "32": 101.426,
+      "128": 147.933
+    },
+    "stage_p95_ms": {
+      "before_mock": {
+        "1": 61.323,
+        "4": 63.853,
+        "32": 85.792,
+        "128": 120.82
+      },
+      "mock": {
+        "1": 0.417,
+        "4": 0.452,
+        "32": 1.1,
+        "128": 5.064
+      },
+      "after_mock": {
+        "1": 5.084,
+        "4": 6.353,
+        "32": 6.756,
+        "128": 9.439
+      }
+    },
+    "control": {
+      "samples": 3575,
+      "errors": 0,
+      "max_interval_ms": 871.74,
+      "max_echo_ms": 371.5,
+      "gateway": {
+        "samples": 899,
+        "errors": 0,
+        "max_ms": 243.75
+      },
+      "redis": {
+        "samples": 899,
+        "errors": 0,
+        "max_ms": 162.5
+      },
+      "postgres": {
+        "samples": 896,
+        "errors": 0,
+        "max_ms": 384.65
+      }
+    }
+  },
+  "rollback": null
+}

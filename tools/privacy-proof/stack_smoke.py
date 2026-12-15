@@ -1,4 +1,4 @@
-"""Windows: python tools/privacy-proof/stack_smoke.py [path/to/sub2redact-rc.exe]."""
+"""Windows or Linux: python tools/privacy-proof/stack_smoke.py [path/to/sub2redact-rc.exe]."""
 import contextlib
 import datetime
 import hashlib
@@ -21,6 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
+DOCKER = 'docker.cmd' if os.name == 'nt' else 'docker'
 HOST = '127.0.0.1'
 MODEL = 'gpt-4.1-mini'
 EMAIL = 'stack-smoke-91f234bd@outlook.com'
@@ -32,7 +33,7 @@ def check(ok, message):
 
 
 def docker(*args, sql=None):
-    return sp.run(['docker.cmd', *args], input=sql, text=True, stdout=sp.PIPE,
+    return sp.run([DOCKER, *args], input=sql, text=True, stdout=sp.PIPE,
                   check=True, timeout=45).stdout.strip()
 
 
@@ -405,7 +406,7 @@ def restore_fixture(cid, sql):
     check(before == after, 'restored counters or policies differ')
     migrations, usage, policies, _, _, stats = after.split('|')
     check(min(map(int, (migrations, usage, stats))) > 0, 'empty restored tables')
-    restored = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres',target],
+    restored = sp.run([DOCKER,'exec',cid,'pg_dump','--data-only','-U','postgres',target],
                       capture_output=True,check=True,timeout=60).stdout
     check(b'COPY public.usage_logs' in restored and b'COPY public.privacy_daily_stats' in restored,
           'missing restored data')
@@ -418,8 +419,9 @@ def run(stack, tmp, binary):
     policy = os.getenv('PRIVACY_REDIS_FSYNC', 'always')
     check(policy in ('always','everysec'), 'unknown Redis fsync policy')
     if real:
-        command = ['wsl.exe','-d',os.getenv('PRIVACY_WSL_DISTRO','AssetPiValidation'),'--exec',
-                   'python3','-I','-B','tools/privacy-proof/stack_real_redis.py',real,policy]
+        command = ['python3','-I','-B','tools/privacy-proof/stack_real_redis.py',real,policy]
+        if os.name == 'nt':
+            command = ['wsl.exe','-d',os.getenv('PRIVACY_WSL_DISTRO','AssetPiValidation'),'--exec',*command]
         work = ROOT
     else:
         helper = tmp / 'mini.exe'
@@ -456,7 +458,7 @@ def run(stack, tmp, binary):
                       '-U', 'postgres', sql=query + '\n')
 
     for _ in range(40):
-        if 'accepting connections' in sp.run(['docker.cmd', 'exec', cid, 'pg_isready', '-h', HOST], capture_output=True, timeout=10, text=True).stdout:
+        if 'accepting connections' in sp.run([DOCKER, 'exec', cid, 'pg_isready', '-h', HOST], capture_output=True, timeout=10, text=True).stdout:
             break
         time.sleep(.25)
     else:
@@ -473,13 +475,27 @@ def run(stack, tmp, binary):
                   pricing=dict(remote_url=upstream+'/prices', hash_url=upstream+'/hash',
                                fallback_file=prices.as_posix()))
     (tmp / 'config.yaml').write_text(json.dumps(config), encoding='utf8')
-    env = dict(SystemRoot=os.environ['SystemRoot'], DATA_DIR=str(tmp), TEMP=str(tmp), TMP=str(tmp),
+    env = dict(DATA_DIR=str(tmp), TEMP=str(tmp), TMP=str(tmp),
                HTTP_PROXY=upstream, HTTPS_PROXY=upstream, NO_PROXY=HOST,
                GOMAXPROCS="3", GOMEMLIMIT="1536MiB")
+    if os.name == 'nt':
+        env['SystemRoot'] = os.environ['SystemRoot']
+    else:
+        env.update(HOME=str(tmp), TMPDIR=str(tmp))
     log = stack.enter_context((tmp / 'app.log').open('wb'))
+    image = None
+    if os.getenv('PRIVACY_LINUX_CONTAINER') == '1':
+        import linux_container
+        check(sys.platform == 'linux' and not os.getenv('PRIVACY_SOAK_SECONDS')
+              and not os.getenv('PRIVACY_ROLLBACK_EXE'), 'container smoke requires Linux and one build')
+        image = linux_container.build(tmp, binary)
+
     def launch(program):
-        app = stack.enter_context(sp.Popen([program], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
-        stack.callback(app.terminate)
+        if image:
+            app = linux_container.launch(stack, tmp, image, env, prices, log)
+        else:
+            app = stack.enter_context(sp.Popen([program], cwd=tmp, env=env, stdout=log, stderr=sp.STDOUT))
+            stack.callback(app.terminate)
         for _ in range(100):
             check(app.poll() is None, 'server exited')
             try:
@@ -701,7 +717,7 @@ def run(stack, tmp, binary):
         soak = measure(seconds, app, app_port, [key,second], sql, echo, request, check, redis_port, int(port))
     log.flush()
     logs = (tmp/'app.log').read_bytes()
-    dump = sp.run(['docker.cmd','exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
+    dump = sp.run([DOCKER,'exec',cid,'pg_dump','--data-only','-U','postgres','postgres'],
                   capture_output=True,check=True,timeout=60).stdout
     check(logs and b'usage_logs' in dump, 'missing retention evidence')
     restored, backup = restore_fixture(cid, sql)
@@ -720,7 +736,7 @@ def run(stack, tmp, binary):
 
     with binary.open('rb') as executable:
         digest = hashlib.file_digest(executable, 'sha256').hexdigest()
-    return dict(schema='sub2redact-stack-v1', backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
+    return dict(schema='sub2redact-stack-v1', container_image=image, backup=backup, proxy=proxy, update_guard=bool(update_guard), environment='isolated_synthetic',
                 tested_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 executable_sha256=digest, migrations=len(applied),
                 storage=['stdout_stderr','pg_dump',*(['redis_rdb','redis_aof'] if real else ['miniredis'])],

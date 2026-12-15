@@ -55,3 +55,7 @@ RC8 及更早版本不要使用站内更新和回滚，原版安装程序会覆�
 功能测试另设 `PRIVACY_NGINX_EXE` 指向已核验官方签名的 Windows Nginx 1.28.2，脚本核对 exe 的 SHA-256 并仅在临时目录运行。使用 `nginx-fixture.conf` 的回环配置，仅开放测试路径，不能直接用于线上。保留 Claude、Codex、增强模型、RC8 回退程序、更新保护检查和真实 Redis everysec。脚本会在一次性 PostgreSQL 实例中执行备份恢复并扫描恢复后的数据。完整发布校验使用 `rc9-outage.json` 和 `rc9-duration.json`，原功能验单不含这两项扩展测试。
 
 断连时 Nginx 错误日志可能记录完整请求 URI，即使访问日志只记录状态码。请勿把凭据、邮箱或正文放进 URL。隔离配置对两个测试路径的非空查询参数返回 400，保留不带参数的 502 错误日志。生产环境逐路由核对客户端必需参数，避免直接套用测试配置。
+
+## Linux 原生和临时容器复验
+
+在独立 Linux 测试机使用 Python 3.11+，预装 Docker、缓存 pgvector/pgvector:pg16，并准备同目录的 redis-server 和 redis-cli。在完整源码根目录设置 PRIVACY_REDIS_SERVER 为 redis-server 绝对路径，PRIVACY_REDIS_FSYNC=everysec，ASTRLINK_TEST_DIR 为已校验模型目录，PRIVACY_TEST_UPDATE_SHA256 为已审查程序的摘要。设置 PRIVACY_STACK_RECEIPT 为独立输出文件。运行 `python3 -B tools/privacy-proof/stack_smoke.py /absolute/path/sub2redact`。容器抽测单独设置 PRIVACY_LINUX_CONTAINER=1。原生长测取消该变量并设置 PRIVACY_SOAK_SECONDS=1800，使用另一个验单路径。测试容器使用 host 网络且仅监听回环地址，不应在生产设备运行。工具只检查指定标记，不能证明不存在其他数据留存。

@@ -1,0 +1,58 @@
+{
+  "schema": "sub2redact-stack-v1",
+  "container_image": "sha256:310dc76ba88f0436340394fa1e4b91699157b42fe6321db41f439c26e21459a7",
+  "backup": {
+    "migrations": 310,
+    "usage": 20,
+    "policies": 1,
+    "stats_rows": 2,
+    "policy_digest_matched": true,
+    "usage_digest_matched": true
+  },
+  "proxy": null,
+  "update_guard": true,
+  "environment": "isolated_synthetic",
+  "tested_utc": "2026-12-15T03:08:41.410043+00:00",
+  "executable_sha256": "0bd0ac0808781df15b90546f2c642221bd30927fa59828aa7eddef085235efbc",
+  "migrations": 310,
+  "storage": [
+    "stdout_stderr",
+    "pg_dump",
+    "redis_rdb",
+    "redis_aof"
+  ],
+  "initial_batch": {
+    "users": 2,
+    "masked": 9,
+    "blocked": 1,
+    "usage_rows": 9
+  },
+  "retry": {
+    "attempts": 2,
+    "usage_rows": 1
+  },
+  "codex_sse": false,
+  "claude_sse": false,
+  "claude_edit": false,
+  "codex_goal": false,
+  "claude_read": false,
+  "policy_checked": true,
+  "enhanced_available": true,
+  "redis_fsync": "everysec",
+  "tool_replay": true,
+  "prefix": {
+    "shared_bytes": 135105,
+    "history_bytes": 130041,
+    "isolated": true,
+    "distinct_keys": 3,
+    "usage_delta": [
+      2,
+      1,
+      1
+    ]
+  },
+  "panel_checked": true,
+  "markers_absent": true,
+  "soak": null,
+  "rollback": null
+}

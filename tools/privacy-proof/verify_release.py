@@ -27,17 +27,7 @@ def verify(candidate, previous, functional, duration):
     require(current != prior, 'same binary')
     full, long = [json.loads(path.read_bytes(), object_pairs_hook=pairs)
                   for path in (functional, duration)]
-    for record in (full, long):
-        require(record['schema'] == 'sub2redact-stack-v1' and
-                record['environment'] == 'isolated_synthetic', 'fixture')
-        require(record['executable_sha256'] == current, 'candidate digest')
-        require(record['storage'] == ['stdout_stderr', 'pg_dump', 'redis_rdb', 'redis_aof']
-                and record['redis_fsync'] == 'everysec', 'storage')
-        require(record['initial_batch'] == dict(users=2, masked=9, blocked=1, usage_rows=9)
-                and record['retry'] == dict(attempts=2, usage_rows=1), 'billing')
-        for flag in ('update_guard', 'markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
-            require(record[flag] is True, flag)
-    require(full['migrations'] == long['migrations'] >= 310, 'schema drift')
+    verify_common(full, long, current)
     for flag in ('codex_goal', 'claude_read', 'claude_edit', 'codex_sse', 'claude_sse', 'enhanced_available'):
         require(full[flag] is True, flag)
     require(full['rollback'] == dict(previous_sha256=prior, returns=2, usage_delta=6,
@@ -55,6 +45,26 @@ def verify(candidate, previous, functional, duration):
             and type(proxy.get('forwarded')) is int and proxy['forwarded'] == 1
             and proxy.get('access_rows') == 7 and proxy.get('outage_logged') is True and proxy.get('error_log_checked') is True
             and proxy.get('markers_absent') is True, 'proxy retention')
+    verify_prefix(full)
+    verify_soak(long)
+    return current
+
+
+def verify_common(full, long, current):
+    for record in (full, long):
+        require(record['schema'] == 'sub2redact-stack-v1' and
+                record['environment'] == 'isolated_synthetic', 'fixture')
+        require(record['executable_sha256'] == current, 'candidate digest')
+        require(record['storage'] == ['stdout_stderr', 'pg_dump', 'redis_rdb', 'redis_aof']
+                and record['redis_fsync'] == 'everysec', 'storage')
+        require(record['initial_batch'] == dict(users=2, masked=9, blocked=1, usage_rows=9)
+                and record['retry'] == dict(attempts=2, usage_rows=1), 'billing')
+        for flag in ('update_guard', 'markers_absent', 'policy_checked', 'tool_replay', 'panel_checked'):
+            require(record[flag] is True, flag)
+    require(full['migrations'] == long['migrations'] >= 310, 'schema drift')
+
+
+def verify_prefix(full):
     prefix = full.get('prefix')
     require(isinstance(prefix, dict) and prefix.get('isolated') is True
             and prefix.get('distinct_keys') == 3 and prefix.get('usage_delta') == [2, 1, 1]
@@ -62,6 +72,9 @@ def verify(candidate, previous, functional, duration):
             and type(prefix.get('history_bytes')) is int and type(prefix.get('shared_bytes')) is int
             and 130000 <= prefix['history_bytes'] <= prefix['shared_bytes'] <= 2**21,
             'long history or key isolation')
+
+
+def verify_soak(long):
     soak = long['soak']
     require(1800 <= soak['seconds'] <= 3610 and soak['concurrency'] == 2
             and soak['interval'] == 1, 'duration or load')
@@ -86,7 +99,6 @@ def verify(candidate, previous, functional, duration):
     for probe in [control, control['gateway'], control['postgres'], control['redis']]:
         require(type(probe['samples']) is int and probe['samples'] >= soak['seconds'] / 5
                 and type(probe['errors']) is int and probe['errors'] == 0, 'control probes')
-    return current
 
 
 if __name__ == '__main__':

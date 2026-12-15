@@ -1,5 +1,4 @@
-"""Opt-in bounded mixed-load test for the disposable Windows gateway only."""
-import ctypes
+"""Opt-in bounded mixed-load test for disposable Windows and Linux gateways."""
 import http.client
 import threading
 import contextlib
@@ -7,23 +6,48 @@ import math
 import socket
 import struct
 import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from ctypes import wintypes
-
-
-class Memory(ctypes.Structure):
-    _fields_ = [('cb', wintypes.DWORD), ('faults', wintypes.DWORD),
-                ('peak', ctypes.c_size_t), ('working', ctypes.c_size_t),
-                ('rest', ctypes.c_size_t * 6)]
+from pathlib import Path
 
 
 def sample(app):
+    if sys.platform == 'linux':
+        status = Path(f'/proc/{app.pid}/status').read_bytes()
+        rss = {}
+        for line in status.splitlines():
+            name, _, value = line.partition(b':')
+            if name in (b'VmRSS', b'VmHWM'):
+                amount, unit = value.split()
+                if unit != b'kB' or not amount.isdigit():
+                    raise ValueError('invalid gateway RSS')
+                rss[name] = round(int(amount) / 1024, 2)
+        if len(rss) != 2:
+            raise ValueError('missing gateway RSS or peak RSS')
+        return dict(current_mib=rss[b'VmRSS'], peak_mib=rss[b'VmHWM'])
+    if sys.platform != 'win32':
+        raise RuntimeError('gateway memory sampling requires Linux or Windows')
+    import ctypes
+    from ctypes import wintypes
+
+    class Memory(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('faults', wintypes.DWORD),
+                    ('peak', ctypes.c_size_t), ('working', ctypes.c_size_t),
+                    ('rest', ctypes.c_size_t * 6)]
+
     mem = Memory()
     mem.cb = ctypes.sizeof(mem)
     if not ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(int(app._handle)), ctypes.byref(mem), mem.cb):
         raise ctypes.WinError()
     return dict(current_mib=round(mem.working / 2**20, 2), peak_mib=round(mem.peak / 2**20, 2))
+
+
+def probe_redis(conn, check):
+    # RESP works with both miniredis and redis-server.
+    conn.sendall(b'*1\r\n$4\r\nPING\r\n')
+    with conn.makefile('rb') as stream:
+        check(stream.readline(7) == b'+PONG\r\n', 'redis ping')
 
 
 def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_port):
@@ -65,8 +89,7 @@ def measure(seconds, app, port, keys, sql, echo, request, check, redis_port, pg_
                     target = redis_port if label == 'redis' else pg_port
                     with socket.create_connection(('127.0.0.1', target), timeout=2) as conn:
                         if label == 'redis':
-                            conn.sendall(b'PING\r\n')
-                            check(conn.makefile('rb').readline() == b'+PONG\r\n','redis ping')
+                            probe_redis(conn, check)
                         else:
                             # Startup negotiation only. No query or authentication data.
                             conn.sendall(struct.pack('!II', 8, 80877103))
@@ -115,8 +138,12 @@ def run_workload(seconds, app, port, keys, sql, echo, request, check):
         try:
             result = request(port,'/v1/chat/completions',keys[i%2],text,403 if block else 200)
         except Exception as err:
+            try:
+                diagnostic_memory = sample(app)
+            except (OSError, ValueError):
+                diagnostic_memory = 'memory unavailable'
             print('failure',type(err).__name__,'sequence',i,'size',size,'elapsed',round(time.monotonic()-t,2),
-                  'mock_calls',len(echo.calls),'app_exit',app.poll(),sample(app),flush=True)
+                  'mock_calls',len(echo.calls),'app_exit',app.poll(),diagnostic_memory,flush=True)
             try:
                 print('usage_rows',usage()-initial,'health',request(port,'/health').get('status'),flush=True)
             except Exception as diagnostic:
