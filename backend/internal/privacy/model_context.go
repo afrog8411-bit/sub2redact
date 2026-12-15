@@ -22,14 +22,26 @@ func irrelevantModelSpan(text string, s magpie.Span) bool {
 	case "private_person":
 		// Magpie treats weekday words as common nouns. Require a
 		// scheduling context too, since a weekday can be a real name.
-		return modelDelimiter(v) || modelWeekday.MatchString(v) && !magpie.IsFullName(v) &&
+		return modelDelimiter(v) || nonPersonalPhrase(text, s.Start, s.End) || modelWeekday.MatchString(v) && !magpie.IsFullName(v) &&
 			modelScheduleBefore.MatchString(text[:s.Start]) && modelScheduleAfter.MatchString(text[s.End:])
 	case "phone":
 		return modelDelimiter(v) || modelEpochField(text, s.Start, s.End)
 	case "account":
-		return modelEpochField(text, s.Start, s.End)
+		return modelEpochField(text, s.Start, s.End) || modelDDLTable(text, s.Start, s.End)
 	}
 	return false
+}
+
+// Only exclude a lowercase application table identifier in an unambiguous
+// schema declaration. DML, quoted identifiers, default values, comments and
+// any runtime data remain subject to the full account policy.
+var ddlTable = regexp.MustCompile(`^[ \t]*(?i:ALTER\s+TABLE)\s+([a-z][a-z_]{0,48}_(?:logs|events|stats|jobs))\s+(?i:ADD\s+COLUMN\s+[a-z_]{1,48}\s+(?:TEXT|INT|BOOLEAN|TIMESTAMP)(?:\s+DEFAULT\s+NULL)?)\s*;?[ \t]*$`)
+
+func modelDDLTable(text string, start, end int) bool {
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	line, _, _ := strings.Cut(text[lineStart:], "\n")
+	m := ddlTable.FindStringSubmatchIndex(line)
+	return m != nil && start-lineStart >= m[2] && end-lineStart <= m[3]
 }
 
 func modelDelimiter(v string) bool {

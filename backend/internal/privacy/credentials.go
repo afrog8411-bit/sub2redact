@@ -23,7 +23,8 @@ func foldASCII(r rune) rune {
 }
 
 func foldHeaderWidth(s string) string {
-	if !strings.ContainsAny(s, "\u3000\u00a0\u202f\u2010\u2011") && strings.IndexByte(s, 0xef) < 0 {
+	// UTF-8 leading bytes of every non-ASCII character folded above.
+	if strings.IndexByte(s, 0xef) < 0 && strings.IndexByte(s, 0xe3) < 0 && strings.IndexByte(s, 0xc2) < 0 && strings.IndexByte(s, 0xe2) < 0 {
 		return s
 	}
 	return strings.Map(foldASCII, s)

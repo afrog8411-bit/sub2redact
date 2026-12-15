@@ -4,25 +4,26 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/Wei-Shaw/sub2api/internal/privacy/magpie"
 )
 
-// Require a person field or an action directed at a person. Keep punctuation,
-// quotes, array subscripts and the next verb outside the captured name.
+// Keep the original bytes, including full-width numbers and building letters.
+// A numbered street or village can be followed by a named residential block.
+// Without a recognizable street or estate suffix, require both a numbered
+// building and a second unit to distinguish a dwelling from a building count.
 const (
-	personField    = `(?:姓名|名字|联系人|收件人|收货人|发件人|寄件人|经办人?|申请人|记录人?|签收人|负责人|作者|承办人|预约人|来访[者人]|访客|登记人|审核人|提交人|(?i:\b(?:customer|client|visitor|guest|recipient|contact|sender|user|full|real|person|applicant|employee|patient|owner)[ _.-]?name))`
-	fieldSeparator = `["'”’\]】 \t　]*(?:[：:|｜=＝是为「『【（(“]|\s+)`
-	personCue      = `(?:[我他她]叫|名叫|叫做|[我他她]是|(?:请|麻烦)(?:让|找|通知|联系|转告)|(?:转交|转发|送|寄|转|交|递|写信|发)给)`
-	nameEnd        = `(?:$|[\s\p{P}\p{Zs}|｜]|先生|女士|老师|同学|经理|医生|上班|下班|签收|签字|领取|回电|回话|回复|确认|登记|处理|办理|负责|一起)`
+	addressRegion = `(?:\p{Han}{2,8}(?:省|自治区))?\p{Han}{2,8}(?:市|县|自治州|地区|盟)(?:\p{Han}{1,12}(?:区|县|镇|乡|旗))?`
+	addressCode   = `[0-9０-９A-Za-zＡ-Ｚａ-ｚ]{1,6}`
+	addressUnit   = addressCode + `(?:号院|号楼|号|座|室|门|层|单元|幢|栋)`
+	estateSuffix  = `(?:苑|大厦|小区|公寓|花园|家园|公馆|山庄|新村)`
+	siteSuffix    = `(?:街道|街|巷|路|里|弄|胡同|村|大道|` + estateSuffix + `)`
+	numberedSite  = `\p{Han}{1,20}` + siteSuffix + `(?:[0-9０-９]{1,6}(?:号院|号楼|号|弄|幢|栋|单元|室|组|层)|[A-Za-zＡ-Ｚａ-ｚ]{1,3}(?:座|栋|幢))`
+	building      = addressCode + `(?:号楼|幢|栋|座)`
+	residence     = `\p{Han}{1,20}(?:` + estateSuffix + building + `|` + building + addressUnit + `)`
 )
 
 var (
-	named = regexp.MustCompile(`(?:` + personField + fieldSeparator + `|` + personCue + `)["'“‘「『【（(\[\s　]*([\p{Han}]{2,4}?)` + nameEnd)
-	// Match the original characters, including full-width digits and building
-	// letters, so the request-local replacement always restores the exact text.
-	street     = regexp.MustCompile(`(?:\p{Han}{2,8}(?:省|自治区))?\p{Han}{2,8}(?:市|县|自治州|地区|盟)\p{Han}{1,12}(?:区|县|镇|乡|旗)\p{Han}{1,20}(?:街|巷|路|里|村|苑|大厦|小区|大道)[0-9０-９]{1,6}(?:号院|号楼|号|幢|栋|单元|室|组|层)(?:[0-9０-９A-Za-zＡ-Ｚａ-ｚ]{1,6}(?:号楼|座|室|门|层|单元|幢|栋)){0,4}`)
-	streetLead = regexp.MustCompile(`^.*(?:住址|地址|地点|目的地|坐落于|位于|前往|[寄送搬发][往至]|到|在)(?:是|为|了)?`)
+	street     = regexp.MustCompile(addressRegion + `(?:` + numberedSite + `(?:` + residence + `)?|` + residence + `)(?:` + addressUnit + `){0,4}`)
+	streetLead = regexp.MustCompile(`^.*(?:住址|地址|地点|目的地|坐落于|位于|前往|[寄送搬发][往至]|到|在|(?:写|填|填入|改|换|设|录入|登记|变更|更新)(?:成|的))(?:是|为|了)?`)
 	division   = regexp.MustCompile(`省|自治区|市|县|自治州|地区|盟`)
 	addressUse = regexp.MustCompile(`(?i)^[\t 　]*[(（][\t 　]*(?:(?:home|office|work|business|residential|billing|shipping|delivery|mailing|primary|secondary)(?: address)?|(?:家庭|住宅|办公|单位|公司|收货|邮寄|备用)(?:地址)?)[\t 　]*[)）]$`)
 )
@@ -40,16 +41,9 @@ func streetValue(value string) string {
 	return value
 }
 
-func (p *scanner) labeledNamesAndAddresses(s string) error {
-	for i, m := range named.FindAllStringSubmatch(s, 2049) {
-		if i == 2048 {
-			return ErrBlocked
-		}
-		if magpie.IsFullName(m[1]) {
-			if err := p.remember(m[1]); err != nil {
-				return err
-			}
-		}
+func (p *scanner) labeledAddresses(s string) error {
+	if !strings.ContainsAny(s, "市县州盟区") {
+		return nil
 	}
 	for i, m := range street.FindAllString(s, 2049) {
 		if i == 2048 {
@@ -62,9 +56,41 @@ func (p *scanner) labeledNamesAndAddresses(s string) error {
 	return nil
 }
 
+var (
+	addressOrdinal     = regexp.MustCompile(`^[0-9]{1,6},?$`)
+	addressTableHeader = regexp.MustCompile(`(?i)(?:^|\n)(?:序号|行号|index|row[ _-]?no|no\.?),[^,\n]*(?:住址|地址|address)[^,\n]*(?:,[^\n]*)?\r?\n$`)
+	addressRowUpdate   = regexp.MustCompile(`(?i)^[ \t]*UPDATE[ \t]+\w+[ \t]+SET[ \t]+\w+[ \t]*=[ \t]*'([^'\r\n]+)'[ \t]+WHERE[ \t]+id[ \t]*=[ \t]*([0-9]{1,6})[ \t]*;?[ \t]*\r?$`)
+)
+
+// The model sometimes includes a nearby row number as a separate address.
+// Require an explicit index field and a complete address in a different
+// field on the same line. A standalone number might be part of a door code.
+func addressRowIndex(text string, start, end int) bool {
+	if !addressOrdinal.MatchString(text[start:end]) {
+		return false
+	}
+	offset := strings.LastIndexByte(text[:start], '\n') + 1
+	line, _, _ := strings.Cut(text[offset:], "\n")
+	var location string
+	if start == offset && addressTableHeader.MatchString(text[:start]) {
+		number, rest, ok := strings.Cut(line, ",")
+		if !ok || number != strings.TrimSuffix(text[start:end], ",") {
+			return false
+		}
+		location, _, _ = strings.Cut(rest, ",")
+		location = strings.Trim(location, " \t\r\"")
+	} else if m := addressRowUpdate.FindStringSubmatchIndex(line); m != nil && start == offset+m[4] && end == offset+m[5] {
+		location = line[m[2]:m[3]]
+	}
+	return location != "" && street.FindString(location) == location
+}
+
 // Only trim known usage labels after a complete address. Parenthesized
 // building, floor and access details may themselves be sensitive.
 func trimModelAddress(text string, start, end int) string {
+	if addressRowIndex(text, start, end) {
+		return ""
+	}
 	value := text[start:end]
 	if strings.HasSuffix(value, "附近") {
 		value = strings.TrimSuffix(value, "附近")
